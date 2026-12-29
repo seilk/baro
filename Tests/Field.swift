@@ -1,0 +1,147 @@
+import AppKit
+import InputMethodKit
+
+/// A text field that behaves like NSTextView, without a window.
+final class Field: NSObject, IMKTextInput {
+    private(set) var all = NSMutableString()
+    private(set) var underlined = NSRange(location: NSNotFound, length: 0)
+    var selection = NSRange(location: 0, length: 0)
+    var tells = 9999  // how far from the caret the field gives its text away; browsers stop at 100
+    var app = "test"
+    var isChromium = false  // does not know its length, and only learns what a page does to it when a key is pressed
+    var known: (all: NSString, selection: NSRange)?  // what Chromium still believes
+    fileprivate var isInKey = false
+    fileprivate var inserted = 0  // characters
+    var line: NSRect { NSRect(x: 400 + 10 * CGFloat(selectedRange().location), y: 400, width: 1, height: 16) }  // the caret on the screen
+
+    var marked: String { underlined.location == NSNotFound ? "" : all.substring(with: underlined) }
+    var caret: Int { selection.location - (underlined.location == NSNotFound ? 0 : underlined.location) }
+
+    /// What is in the field for good.
+    var text: String {
+        let text = NSMutableString(string: all)
+        if underlined.location != NSNotFound { text.deleteCharacters(in: underlined) }
+        return text as String
+    }
+
+    /// The user clicks into the text, or drags over some of it. The app ends the composition first.
+    func click(_ range: NSRange, _ controller: InputController) {
+        controller.commitComposition(self)
+        selection = range
+    }
+
+    /// The message was sent with the mouse.
+    func clear() {
+        if isChromium { known = (all.copy() as! NSString, selection) }
+        (all, underlined, selection) = ("", NSRange(location: NSNotFound, length: 0), NSRange(location: 0, length: 0))
+    }
+
+    private func put(_ string: String, _ range: NSRange) -> NSRange {
+        known = nil
+        let old = range.location != NSNotFound ? range : underlined.location != NSNotFound ? underlined : selection
+        all.replaceCharacters(in: old, with: string)
+        return NSRange(location: old.location, length: string.utf16.count)
+    }
+    func insertText(_ string: Any!, replacementRange: NSRange) {
+        // Chromium ignores the range during a key
+        let new = put((string as? NSAttributedString)?.string ?? string as! String, isChromium && isInKey ? InputController.nowhere : replacementRange)
+        inserted = new.length
+        underlined = NSRange(location: NSNotFound, length: 0)
+        selection = NSRange(location: new.location + new.length, length: 0)
+    }
+    func setMarkedText(_ string: Any!, selectionRange: NSRange, replacementRange: NSRange) {
+        let new = put((string as! NSAttributedString).string, replacementRange)
+        underlined = new.length == 0 ? NSRange(location: NSNotFound, length: 0) : new
+        selection = NSRange(location: new.location + selectionRange.location, length: 0)
+    }
+    func attributes(forCharacterIndex index: Int, lineHeightRectangle rect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! {
+        rect.pointee = underlined.location == NSNotFound ? line : NSRect(x: 400 + 10 * CGFloat(underlined.location + index), y: 400, width: 1, height: 16)
+        return [:]
+    }
+    func selectedRange() -> NSRange { known?.selection ?? selection }
+    func markedRange() -> NSRange { underlined }
+    func string(from range: NSRange, actualRange: NSRangePointer!) -> String! {
+        let (all, selection) = known ?? (all as NSString, selection)
+        if isChromium, range.location + range.length > all.length { return nil }
+        let near = NSRange(location: max(0, selection.location - tells), length: min(selection.location, tells) + selection.length + tells)
+        let part = NSIntersectionRange(NSIntersectionRange(range, near), NSRange(location: 0, length: all.length))
+        actualRange.pointee = part  // the real one crashes without a place for it, too
+        return part.length == 0 ? nil : all.substring(with: part)
+    }
+    func attributedSubstring(from range: NSRange) -> NSAttributedString! { var actual = NSRange(); return string(from: range, actualRange: &actual).map { NSAttributedString(string: $0) } }
+    func length() -> Int { isChromium ? 0 : all.length }
+    func characterIndex(for point: NSPoint, tracking: IMKLocationToOffsetMappingMode, inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { 0 }
+    func validAttributesForMarkedText() -> [Any]! { [] }
+    func overrideKeyboard(withKeyboardNamed name: String!) {}
+    func selectMode(_ identifier: String!) {}
+    func supportsUnicode() -> Bool { true }
+    func bundleIdentifier() -> String! { app }
+    func windowLevel() -> CGWindowLevel { 0 }
+    func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { false }
+    func uniqueClientIdentifierString() -> String! { "test" }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect { NSRect(x: 400, y: 400, width: 8, height: 16) }
+}
+
+/// Answers only when told to.
+final class SlowTranslator: Translator, @unchecked Sendable {
+    var asked: [String] = []
+    private var answer: ((Update) -> Void)?
+
+    override func warmUp() {}
+    override func cancel() { answer = nil }
+    override var pause: (inWord: Double, afterWord: Double) { (0.15, 0) }
+    override func translate(_ text: String, onUpdate: @escaping (Update) -> Void) {
+        asked.append(text)
+        answer = onUpdate
+    }
+    override func translate(_ text: String, to language: Language, onUpdate: @escaping (Update) -> Void) {
+        asked.append("\(language.rawValue): \(text)")
+        answer = onUpdate
+    }
+    func reply(_ update: Update) { answer?(update) }
+}
+
+/// Someone typing in one field.
+struct Session {
+    let field = Field()
+    let translator = SlowTranslator(modelPath: "")
+    let controller: InputController
+
+    private static var last: Session?
+
+    init() {
+        if let last = Self.last { InputController.active?.deactivateServer(last.field) }
+        InputController.translator = translator
+        controller = InputController()
+        controller.activateServer(field)
+        Self.last = self
+    }
+
+    /// Returns whether the app got to see the key.
+    @discardableResult
+    func key(_ code: Int, _ characters: String = "", _ flags: NSEvent.ModifierFlags = [], to other: InputController? = nil) -> Bool {
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code))!
+        let wasUnderlined = !field.marked.isEmpty
+        (field.isInKey, field.inserted) = (true, 0)
+        let isTaken = (other ?? controller).handle(event, client: field)
+        field.isInKey = false
+        // Chromium lets a page see the key all the same if it neither found nor left anything underlined
+        let isLeaked = field.isChromium && !wasUnderlined && field.marked.isEmpty && field.inserted < 2
+        return !isTaken || isLeaked
+    }
+
+    func type(_ text: String) {
+        for character in text { key(200, String(character), character.isUppercase ? .shift : []) }
+    }
+
+    /// The caret leaves the field and comes back, the way apps do it many times an hour. A new controller may take over.
+    func blink(_ next: InputController? = nil) {
+        controller.deactivateServer(field)
+        (next ?? controller).activateServer(field)
+        wait(0.1)
+    }
+
+    func wait(_ seconds: Double = 0.01) { RunLoop.main.run(until: Date() + seconds) }
+}

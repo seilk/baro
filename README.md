@@ -1,10 +1,45 @@
 # Baro
 
-Type Korean in any app. Natural English appears under the cursor while you type, and Return puts it in the text field.
+Type Korean in any app. The English a native speaker would have written appears under the words, and Return puts it in their place. Highlight a sentence anywhere, and Baro shows it in natural Korean.
 
 ![Typing Korean, seeing English, pressing Return](docs/demo.gif)
 
-Baro is a keyboard for macOS (an input method), so every app can use it: chat, mail, browser, editor, terminal. Everything runs on your Mac. The app has no network permission, so macOS itself keeps it from sending what you type anywhere.
+바로 means "right away". Baro is a keyboard for macOS (an input method), so it works in chat, mail, browser, editor and terminal without a plug-in for any of them.
+
+## What it does
+
+**While you type.** Write Korean, English words included, without switching keyboards. When you pause, the English is there. Return inserts it, a second Return sends it. If the app takes the cursor away for a moment, or a window comes and goes, the translation stays.
+
+**When you read.** Highlight a sentence in a PDF, a web page or a message by dragging. English becomes Korean the way a colleague would put it, with a line on each hard term. Japanese, Chinese and other languages become Korean or English, as you choose. In a text field, Return replaces the original.
+
+![A sentence of a paper, and what it means in Korean](docs/reading.png)
+
+**In the window.** Drag over words to copy them, double click a word, triple click a sentence. Long translations scroll. The window stays while the page behind it scrolls, and you can drag it out of the way.
+
+| Key | What it does |
+|---|---|
+| Return or Tab | Inserts the translation. |
+| Esc | Keeps the original. |
+| ↑ or ↓ | Switches the last word between Korean and English letters: 해 ↔ go. |
+| ←, →, delete | Edit the Korean. Option and Command move by word and by line, as usual. |
+
+Everything can be switched on and off in Baro's input menu, at the right of the menu bar.
+
+## Who translates
+
+| | Quality | Needs |
+|---|---|---|
+| Claude Opus 5.6 | the most natural | a [Letsur](https://github.com/seilk/letsur-platform-docs) key |
+| Gemini Helium | a little quicker | a Letsur key |
+| Hy-MT3 7B on this Mac | less natural, private | 5 GB of memory while it works |
+
+If Letsur cannot be reached, refuses the key or has no credit left, the model on the Mac takes over at once, and the window says so. As soon as Letsur is back, Baro uses it again. If Claude takes longer than three seconds, Gemini is asked as well, and the first answer wins.
+
+## How good is it?
+
+![How often two judges gave full marks](docs/quality.png)
+
+50 messages and 36 passages of papers that were never used to tune Baro. Two models from different companies judged them without knowing who had translated what: does it read as if a native speaker had written it, and does it say exactly the same? The figure counts the translations that got full marks for both.
 
 ## Install
 
@@ -14,77 +49,53 @@ You need a Mac with Apple silicon, macOS 14 or later, and Apple's Command Line T
 make install
 ```
 
-This downloads the translation model (5.1 GB), builds the app, copies it to `~/Library/Input Methods` and adds it to your input menu. macOS asks whether to allow it. Then choose Baro in the input menu, at the right of the menu bar.
-
-For a Mac with less memory there is a light version. It is faster, but its English is clearly less natural:
+This downloads the model for this Mac (5.1 GB), builds the app and adds it to your input menu. Then choose Baro there. For the cloud models, give Baro your Letsur key. It is typed in without being shown, and only your account can read the file it is kept in:
 
 ```bash
-make install MODEL=1.8B
+make key
 ```
 
-To remove Baro, run `make uninstall`.
+To translate text outside of text fields, such as PDFs, macOS has to allow Baro under System Settings > Privacy & Security > Accessibility. Baro asks for it once. It stays allowed after updates, because `make install` signs every build with the same certificate, which it creates on your Mac.
 
-## Use
+`make uninstall` removes Baro.
 
-| Key | What it does |
-|---|---|
-| Return or Tab | Inserts the English. Press Return again to send. |
-| Esc | Keeps the Korean. |
-| ↑ or ↓ | Switches the last word between Korean and English letters: 해 ↔ go. |
-| ←, →, delete | Edit the Korean. Option and Command move by word and by line, as usual. |
+## What leaves your Mac
 
-- **No keyboard switching.** Type "이 PR 머지하기 전에 CI 한번 돌려주세요" in one go. Baro sees which words are English.
-- **Return never sends Korean by accident.** If the English is not ready yet, Baro waits for it. You can go on typing the next sentence.
-- **The English follows your tone.** Polite Korean gives polite English, ㅋㅋ gives lol, and without a full stop you get none.
+With Claude or Gemini, the Korean you type and the text you highlight go to Letsur. With the model on this Mac, nothing does. Baro does nothing in password fields and password managers, and it keeps no history.
 
-## How good is it?
+## How fast is it?
 
-![Share of messages that are ready to send](docs/quality.png)
-
-The test set has 63 messages: chat, mail, work talk and requests to an AI assistant. None of them was used to choose the model or the prompt. Claude scored all translations without knowing where they came from. TranslateGemma 4B gets as many messages ready to send, but it gets 11% wrong, so Baro uses the larger model.
-
-| | Default, 7B | Light, 1.8B |
+| From asking to the finished sentence | Median | 90% within |
 |---|---|---|
-| Ready to send | 81% | 59% |
-| Awkward | 17% | 33% |
-| Wrong | 2% | 8% |
-| Last key to finished English, median | 0.48 s | 0.17 s |
-| 95% are done within | 0.85 s | 0.24 s |
-| Memory in use | 5.3 GB | 1.6 GB |
+| Gemini Helium | 1.74 s | 2.19 s |
+| Claude Opus 5.6 | 2.49 s | 2.96 s |
 
-The times are for 20 sentences, 27 characters long on average, typed at normal speed on an M4. Ten minutes after the last key, Baro gives the memory back.
+Baro asks 0.35 s after your last key, or at once after a full stop. Almost all of the rest is the model and the network. Baro's own share is about half a millisecond per key (`make bench`). It is written in Swift, and the model on this Mac runs in C++ on the GPU ([llama.cpp](https://github.com/ggml-org/llama.cpp)). The same Hangul code in C would save 0.003 ms per key. Without the local model, Baro takes 15 MB of memory; a bare keyboard app with one window, written in Objective-C++, takes 11 MB.
+
+A thousand typed sentences used about 1 unit of Letsur credit with Claude and 2 with Gemini.
 
 ## How it works
 
 **Which language is this word?** The keys `gksrmf` are 한글, the keys `merge` are merge. A table of 27 × 27 weights scores each pair of neighbouring keys. It is 729 characters of source code, weights included, in the spirit of [the smallest hot dog classifier](https://x.com/divamgupta/status/2137780964273316250). A list of 775 English words and a few rules handle the hard cases, such as PR을 or n개. On text it had never seen, it read 99.25% of 535,957 words correctly.
 
-**What does it mean in English?** [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-7B-GGUF), a translation model by Tencent, runs on the GPU through [llama.cpp](https://github.com/ggml-org/llama.cpp). Baro helps it to sound natural:
+**How does it sound native?** The instructions in [Voice.swift](Sources/Voice.swift) ask for what a native speaker would type in the same spot, and show it with examples. The model on this Mac learns from 29 examples in [Prompt.swift](Sources/Prompt.swift).
 
-- It first sees 29 example translations in the tone that people use at work and in chats. They are in [Prompt.swift](Sources/Prompt.swift). To teach it your own style, add some there and run `make install` again.
-- It sees the two sentences before, so that pronouns and tone can carry over.
-- Chat shorthand is spelled out before the model reads it: ㅇㅋ becomes 오케이.
-
-With the light model, this raises the share of messages that are ready to send from 48% to 59%.
-
-**Why is it fast enough to follow your typing?** The model keeps the examples in memory and reads only what changed. The previous translation serves as a first guess for the next one, and the model checks eight tokens of it at a time. The output is the same as without the guess, in about half the time. A translation that has started is finished and shown, even if you have typed on, so there is always recent English to look at. Return only ever inserts the English for the whole text.
-
-## Limits
-
-- Korean to English only, with the standard 2-set (두벌식) layout.
-- macOS turns off input methods in password fields. There you get the plain keyboard.
-- After a restart, the first translation can take around ten seconds while the model is read from disk.
+**Where is the text?** In a text field the app tells. Everywhere else Baro reads the highlight through the accessibility interface of macOS, or copies it and puts your clipboard back.
 
 ## Development
 
 ```bash
-make test
+make test    # about 3,000 checks, also with Letsur cut off
+make bench   # how long Baro itself takes
+build/Baro.app/Contents/MacOS/Baro translate "내일 봬요!"
 ```
 
-`make` only builds the app. You can try it without installing it:
+`make` only builds the app. The look is described in [DESIGN.md](docs/DESIGN.md).
 
-```bash
-build/7B/Baro.app/Contents/MacOS/Baro translate "내일 봬요!"
-```
+## Limits
+
+- The standard 2-set (두벌식) layout only.
+- After a restart, the first translation by the model on this Mac can take around ten seconds.
 
 ## Sources and licences
 

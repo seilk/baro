@@ -1,137 +1,195 @@
 import Foundation
-import os
 
-/// Korean to English, on this Mac. While one translation runs, only the newest request waits for its turn.
-class Translator {
+/// English for what is typed, Korean or English for what is highlighted. Claude or Gemini writes it while they can be
+/// reached, the model on this Mac otherwise. Use from the main thread.
+class Translator: @unchecked Sendable {
     enum Update {
-        case preview(String)  // the first sentences of a longer text
+        case preview(String)  // the start of a longer text
         case done(String)
+        case switched(String)  // the model on this Mac takes over from Letsur, and why
         case failed
     }
 
-    private let path: String
-    private let cache: String?  // where to keep what the model made of the examples; never anything the user typed
-    private let queue = DispatchQueue(label: "translator", qos: .userInitiated)
-    private let requests = OSAllocatedUnfairLock(initialState: (newest: 0, cancelled: 0))
+    private let local: LocalTranslator
+    private let cloud: Cloud
 
-    // Only touched on `queue`
-    private var model: Model?
-    private var format = Prompt.Format.all[0]
-    private var examples: [Model.Token] = []
-    private var stiff: [Model.Token] = []  // the model loves — and ; but hardly anyone types them in a chat
-    private var finished: [String: String] = [:]  // so that they are only translated once
-    private var latest = ""  // the line written last: while you type, the next one is much like it
+    private typealias Line = (text: String, notice: String?)
+    private var lines: [[String]: Task<Line, Error>] = [:]  // under way, by the sentence and those before it
+    private var finished: [[String]: Line] = [:]
+    private var texts: [String: String] = [:]  // finished translations of highlighted text
+    private var writer = Settings.writer  // of all of these
+    private var work: Task<Void, Never>?
+    private var onSwitch: (String) -> Void = { _ in }  // of the newest request
+    private var reading = 0  // which highlighted text is being translated
 
-    private static let stiffCharacters: [Character] = ["—", ";"]
-    private static let idleTime = 600.0  // seconds until the model's memory is given back
+    private static let view = 3  // sentences before the current one that are shown to the model
 
-    init(modelPath: String, cache: String? = nil) {
-        (path, self.cache) = (modelPath, cache)
+    init(modelPath: String, cache: String? = nil, cloud: Cloud = .shared) {
+        local = LocalTranslator(modelPath: modelPath, cache: cache)
+        self.cloud = cloud
     }
 
-    /// Loads the model ahead of the first request.
+    /// How long to wait for the next key before asking. The model on this Mac is quick enough to follow every word.
+    var pause: (inWord: Double, afterWord: Double) { cloud.isReady ? (0.35, 0.35) : (0.15, 0) }
+
     func warmUp() {
-        queue.async {
-            if self.model == nil { _ = try? self.english("안녕하세요", isWanted: { true }, onPartial: { _ in }) }
-        }
-        unloadWhenIdle()
+        if cloud.isReady { return cloud.warmUp() }
+        local.warmUp()
+        cloud.knock()
     }
 
-    /// `onUpdate` runs on the main thread, and never after `cancel`. A request that has started is finished even if a newer
-    /// one is waiting: its result is a preview for the user and a draft for the model.
-    func translate(_ text: String, onUpdate: @escaping (Update) -> Void) {
-        let id = requests.withLock { $0.newest += 1; return $0.newest }
-        let isNewest = { self.requests.withLock { $0.newest == id } }
-        let isWanted = { self.requests.withLock { $0.cancelled < id } }
-        let send = { (update: Update) in
-            DispatchQueue.main.async { if isWanted() { onUpdate(update) } }
-        }
-        queue.async {
-            guard isNewest(), isWanted() else { return }
-            do {
-                if let english = try self.english(text, isWanted: isWanted, onPartial: { send(.preview($0)) }) {
-                    send(.done(english))
-                }
-            } catch {
-                send(.failed)
-            }
-        }
-        unloadWhenIdle()
+    /// For the user, when Letsur has a problem.
+    static func notice(_ problem: String) -> String {
+        Settings.model == nil ? "\(problem), and there is no model on this Mac" : "\(problem), using \(Settings.modelName) on this Mac"
+    }
+
+    /// The model on this Mac takes over although the user has chosen another.
+    private func switchOver() -> String? {
+        guard let notice = cloud.problem.map(Self.notice) else { return nil }
+        onSwitch(notice)
+        cloud.knock()
+        return notice
     }
 
     /// Drops all requests so far.
     func cancel() {
-        requests.withLock { $0.cancelled = $0.newest }
+        work?.cancel()
+        reading += 1
+        for task in lines.values { task.cancel() }
+        lines = [:]
+        finished = finished.filter { $0.value.notice == nil }  // Letsur does it better next time
+        onSwitch = { _ in }
+        local.cancel()
     }
 
-    private func unloadWhenIdle() {
-        let id = requests.withLock { $0.newest }
-        queue.asyncAfter(deadline: .now() + Self.idleTime) {
-            if self.requests.withLock({ $0.newest == id }) { self.model = nil }
+    // MARK: - Typing
+
+    /// Sentence by sentence, so that a finished one never changes while the next one is being typed. `onUpdate` runs on
+    /// the main thread, and never after `cancel`.
+    func translate(_ text: String, onUpdate: @escaping (Update) -> Void) {
+        work?.cancel()
+        checkWriter()
+        onSwitch = { onUpdate(.switched($0)) }
+        guard cloud.isReady else {
+            _ = switchOver()
+            return local.translate(text, onUpdate: onUpdate)
+        }
+        let sentences = Sentences.split(text).filter { !$0.text.isEmpty }
+        let tasks = tasks(for: sentences.map(\.text))
+        work = Task { @MainActor in
+            var english = ""
+            var isBest = true
+            for (sentence, task) in zip(sentences, tasks) {
+                guard let line = try? await task.value else {
+                    if !Task.isCancelled { onUpdate(.failed) }
+                    return
+                }
+                if Task.isCancelled { return }
+                english += line.text + sentence.gap
+                if let notice = line.notice {
+                    isBest = false
+                    onUpdate(.switched(notice))
+                }
+                onUpdate(.preview(english))
+            }
+            if isBest { remember(english, for: text, .english) }
+            onUpdate(.done(english))
         }
     }
 
-    // MARK: - On the queue
-
-    /// Translates sentence by sentence. The model sees the two sentences before each one as earlier turns of the chat,
-    /// so pronouns and tone carry over, and a finished sentence never changes while the next one is being typed.
-    func english(_ text: String, isWanted: () -> Bool, onPartial: (String) -> Void) throws -> String? {
-        let sentences = Sentences.split(text)
-        var turns: [Prompt.Pair] = []
-        var english = ""
-        for (index, sentence) in sentences.enumerated() where !sentence.text.isEmpty {
-            let recent = Array(turns.suffix(2))
-            let key = (recent.flatMap { [$0.korean, $0.english] } + [sentence.text]).joined(separator: "\0")
-            guard let line = try finished[key] ?? write(sentence.text, after: recent, isWanted: isWanted) else { return nil }
-            turns.append((sentence.text, line))
-            english += line + sentence.gap
-            guard index < sentences.count - 1 else { break }
-            if finished.count > 500 { finished = [:] }
-            finished[key] = line
-            onPartial(english)
+    /// Starts what is new, keeps what is finished or under way, and drops the versions nobody will see.
+    private func tasks(for sentences: [String]) -> [Task<Line, Error>] {
+        let keys = sentences.indices.map { Array(sentences[max(0, $0 - Self.view)...$0]) }
+        for (key, task) in lines where !keys.contains(key) {
+            task.cancel()
+            lines[key] = nil
         }
-        return english
-    }
-
-    private func write(_ korean: String, after turns: [Prompt.Pair], isWanted: () -> Bool) throws -> String? {
-        let model = try model ?? load()
-        let source = model.tokens(Shorthand.spellOut(korean))
-        let request = model.tokens(format.korean, isMarkup: true) + source + model.tokens(format.english, isMarkup: true)
-        let limit = source.count * 2 + 24
-        var context = turns.map { turn($0, model) }
-        while !context.isEmpty, examples.count + context.joined().count + request.count + limit > Model.room {
-            context.removeFirst()
+        if finished.count > 500 { finished = [:] }
+        var tasks: [Task<Line, Error>] = []
+        for (index, key) in keys.enumerated() {
+            if let line = finished[key] {
+                tasks.append(Task { line })
+                continue
+            }
+            if let task = lines[key] {
+                tasks.append(task)
+                continue
+            }
+            let before = Array(zip(key.dropLast(), tasks[max(0, index - Self.view)..<index]))
+            let task = Task { @MainActor in
+                defer { if !Task.isCancelled { lines[key] = nil } }  // a failed one can be tried again
+                var turns: [Prompt.Pair] = []
+                for (korean, task) in before { turns.append((korean, try await task.value.text)) }
+                let line = try await write(key.last!, after: turns)
+                finished[key] = line
+                return line
+            }
+            lines[key] = task
+            tasks.append(task)
         }
-        let line = try model.continueLine(
-            examples + context.joined() + request, draft: model.tokens(latest),
-            without: korean.contains(where: Self.stiffCharacters.contains) ? [] : stiff, limit: limit, isWanted: isWanted)
-        guard let line else { return nil }
-        latest = line
-        return Self.matchEnd(of: line, to: korean)
+        return tasks
     }
 
-    private func load() throws -> Model {
-        let model = try Model(path: path)
-        format = Prompt.Format.all.first { model.tokens($0.korean, isMarkup: true).count == 1 } ?? format
-        examples = model.tokens(format.start, isMarkup: true)
-        for (index, example) in Prompt.examples.enumerated() {
-            examples += turn(index == 0 ? (Prompt.instruction + example.korean, example.english) : example, model)
+    private func write(_ korean: String, after turns: [Prompt.Pair]) async throws -> Line {
+        if cloud.isReady {
+            do {
+                let english = try await cloud.write(Voice.typing(korean, after: turns), limit: korean.utf16.count * 3 + 60)
+                return (Voice.tidy(english, for: korean), nil)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {}
         }
-        try model.prepare(examples, file: cache)
-        stiff = model.tokens(containing: Self.stiffCharacters)
-        self.model = model
-        return model
+        let notice = switchOver()
+        guard let english = try await local.line(korean, after: turns) else { throw CancellationError() }
+        return (english, notice)
     }
 
-    private func turn(_ pair: Prompt.Pair, _ model: Model) -> [Model.Token] {
-        model.tokens(format.korean, isMarkup: true) + model.tokens(Shorthand.spellOut(pair.korean))
-            + model.tokens(format.english, isMarkup: true) + model.tokens(pair.english) + model.tokens(format.end, isMarkup: true)
+    // MARK: - Reading
+
+    /// A text in any language that is not going to change, in one go. It shows up as it is being written.
+    func translate(_ text: String, to language: Language, onUpdate: @escaping (Update) -> Void) {
+        work?.cancel()
+        checkWriter()
+        if let known = texts[Self.key(text, language)] { return onUpdate(.done(known)) }
+        onSwitch = { onUpdate(.switched($0)) }
+        guard cloud.isReady else {
+            _ = switchOver()
+            return local.translate(text, to: language, onUpdate: onUpdate)
+        }
+        let isKorean = language == .english && text.contains(where: \.isHangul)
+        let messages = isKorean ? Voice.typing(text, after: []) : Voice.reading(text, to: language)
+        reading += 1
+        let id = reading
+        work = Task { @MainActor in
+            do {
+                var result = try await cloud.write(messages, limit: text.utf16.count * 2 + 500) { partial in
+                    DispatchQueue.main.async { if self.reading == id { onUpdate(.preview(partial)) } }
+                }
+                if Task.isCancelled { return }
+                reading += 1
+                if isKorean { result = Voice.tidy(result, for: text) }
+                remember(result, for: text, language)
+                onUpdate(.done(result))
+            } catch {
+                if Task.isCancelled { return }
+                reading += 1  // whatever Letsur has begun is not shown any more
+                _ = switchOver()
+                local.translate(text, to: language, onUpdate: onUpdate)
+            }
+        }
     }
 
-    /// Ends the English the way the Korean ends. No full stop typed, none added: chat stays chat.
-    static func matchEnd(of english: String, to korean: String) -> String {
-        guard english.hasSuffix("."), !english.hasSuffix(".."), let end = korean.last else { return english }
-        if end == "!" { return english.dropLast() + "!" }
-        return end.isPunctuation ? english : String(english.dropLast())
+    private func checkWriter() {
+        if writer != Settings.writer { (writer, finished, texts) = (Settings.writer, [:], [:]) }
+    }
+
+    /// Text that was just typed or read needs no second request when it is highlighted.
+    private func remember(_ result: String, for text: String, _ language: Language) {
+        if texts.count > 200 { texts = [:] }
+        texts[Self.key(text, language)] = result
+    }
+
+    private static func key(_ text: String, _ language: Language) -> String {
+        "\(language.rawValue) \(language == .korean && Settings[.terms]) \(text)"
     }
 }

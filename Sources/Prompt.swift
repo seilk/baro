@@ -1,5 +1,5 @@
-/// Shows the model how people really write, as earlier turns of a chat. The turns stay in the model's memory, so they
-/// cost nothing while you type.
+/// Shows the model on this Mac how people really write, as earlier turns of a chat. The turns stay in the model's memory,
+/// so they cost nothing while you type.
 enum Prompt {
     typealias Pair = (korean: String, english: String)
 
@@ -15,12 +15,14 @@ enum Prompt {
         ]
     }
 
-    static let instruction = """
-        Translate the following text into English. Note that you should only output the translated result without any \
-        additional explanation:
+    static func instruction(for language: Language) -> String {
+        """
+        Translate the following text into \(language.rawValue.capitalized). Note that you should only output the translated \
+        result without any additional explanation:
 
 
         """
+    }
 
     static let examples: [Pair] = [
         ("내일 뵙겠습니다!", "See you tomorrow!"),

@@ -2,9 +2,10 @@
 # make install MODEL=1.8B   Hy-MT3-1.8B, faster and lighter (1.3 GB)
 MODEL     ?= 7B
 
-APP       := build/$(MODEL)/Baro.app
+APP       := build/Baro.app
 METHODS   := $(HOME)/Library/Input Methods
 INSTALLED := $(METHODS)/Baro.app
+SUPPORT   := $(HOME)/Library/Application Support/Baro
 LLAMA     := build/llama/build-apple/llama.xcframework/macos-arm64_x86_64
 SWIFTC    := swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -F $(LLAMA) -framework llama -Xlinker -rpath -Xlinker
 
@@ -15,18 +16,16 @@ SHA_1.8B  := bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942
 LLAMA_URL := https://github.com/ggml-org/llama.cpp/releases/download/b13793/llama-b13793-xcframework.zip
 LLAMA_SHA := 36e8698cdc81cd0872ee72afa26cbc04e8986bbfdb2e35b486c1208f9063142a
 
-.PHONY: app test install uninstall
+.PHONY: app test bench install uninstall key
 app: $(APP)/Contents/_CodeSignature
 
-$(APP)/Contents/_CodeSignature: $(wildcard Sources/*.swift Resources/*) Tools/icon.swift build/model-$(MODEL).gguf build/llama
+$(APP)/Contents/_CodeSignature: $(wildcard Sources/*.swift Resources/*) Tools/icon.swift Tools/sign.sh build/llama
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources $(APP)/Contents/Frameworks
 	cp Resources/Info.plist $(APP)/Contents/
 	swift Tools/icon.swift $(APP)/Contents/Resources/icon.pdf
-	cp -c build/model-$(MODEL).gguf $(APP)/Contents/Resources/model.gguf
 	ditto --arch arm64 $(LLAMA)/llama.framework $(APP)/Contents/Frameworks/llama.framework
 	$(SWIFTC) @executable_path/../Frameworks Sources/*.swift -o $(APP)/Contents/MacOS/Baro
-	codesign --force --sign - $(APP)/Contents/Frameworks/llama.framework
-	codesign --force --sign - --entitlements Resources/Baro.entitlements $(APP)
+	Tools/sign.sh $(APP)
 	touch $@
 
 build/model-%.gguf:
@@ -43,16 +42,33 @@ test: build/llama
 	$(SWIFTC) $(CURDIR)/$(LLAMA) $(filter-out Sources/main.swift,$(wildcard Sources/*.swift)) Tests/*.swift -o build/tests
 	build/tests
 
-install: app
-	mkdir -p "$(METHODS)"
-	-pkill -x Baro
+# How long Baro itself takes, without the model and the network
+bench: build/llama
+	$(SWIFTC) $(CURDIR)/$(LLAMA) $(filter-out Sources/main.swift,$(wildcard Sources/*.swift)) Tests/Field.swift Bench/main.swift -o build/bench
+	build/bench
+
+# The model stays outside of the app. That leaves macOS little to check after an update, so Baro is only gone for a moment.
+install: app build/model-$(MODEL).gguf
+	mkdir -p "$(METHODS)" "$(SUPPORT)"
+	[ -f "$(SUPPORT)/Hy-MT3-$(MODEL).gguf" ] || cp -c build/model-$(MODEL).gguf "$(SUPPORT)/Hy-MT3-$(MODEL).gguf"
+	touch "$(SUPPORT)/Hy-MT3-$(MODEL).gguf"  # Baro takes the newest one
+	swift Tools/inputsource.swift chosen > build/chosen
 	rm -rf "$(INSTALLED)"
 	cp -cR $(APP) "$(INSTALLED)"
-	"$(INSTALLED)/Contents/MacOS/Baro" translate "준비됐어요!"  # the first run compiles the GPU code, which takes a while
-	swift Tools/inputsource.swift add "$(INSTALLED)"
+	-pkill -x Baro
+	open -g "$(INSTALLED)"  # macOS would only start it at the next text field, too late for a PDF
+	swift Tools/inputsource.swift add "$(INSTALLED)" $$(cat build/chosen)
+	"$(INSTALLED)/Contents/MacOS/Baro" translate "준비됐어요!" -writer local  # the first run compiles the GPU code, which takes a while
+
+# Asks for the Letsur key without showing it. An empty one removes the key.
+key:
+	@printf "Letsur API key: "; stty -echo 2>/dev/null; read -r key; stty echo 2>/dev/null; echo; \
+		printf '%s\n' "$$key" | "$(INSTALLED)/Contents/MacOS/Baro" key
+	-pkill -x Baro
+	open -g "$(INSTALLED)"
 
 uninstall:
 	swift Tools/inputsource.swift remove "$(INSTALLED)"
 	-pkill -x Baro
 	rm -rf "$(INSTALLED)"
-	-rm -rf "$(HOME)/Library/Containers/dev.baro.inputmethod.Baro/Data/Library/Caches"
+	rm -rf "$(HOME)/Library/Caches/dev.baro.inputmethod.Baro" "$(HOME)/Library/Application Support/Baro"

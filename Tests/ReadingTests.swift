@@ -36,9 +36,9 @@ func readingTests() {
     expect(Shorthand.spellOut("ㅁㄴㅇㄹ"), "ㅁㄴㅇㄹ", "unknown letters are left alone")
 
     // The English ends the way the Korean ends
-    expect(Translator.matchEnd(of: "See you tomorrow.", to: "내일 봐"), "See you tomorrow")
-    expect(Translator.matchEnd(of: "See you tomorrow.", to: "내일 봐."), "See you tomorrow.")
-    expect(Translator.matchEnd(of: "See you tomorrow.", to: "내일 봐!"), "See you tomorrow!")
-    expect(Translator.matchEnd(of: "Hmm...", to: "음"), "Hmm...")
-    expect(Translator.matchEnd(of: "Where?", to: "어디"), "Where?")
+    expect(LocalTranslator.matchEnd(of: "See you tomorrow.", to: "내일 봐"), "See you tomorrow")
+    expect(LocalTranslator.matchEnd(of: "See you tomorrow.", to: "내일 봐."), "See you tomorrow.")
+    expect(LocalTranslator.matchEnd(of: "See you tomorrow.", to: "내일 봐!"), "See you tomorrow!")
+    expect(LocalTranslator.matchEnd(of: "Hmm...", to: "음"), "Hmm...")
+    expect(LocalTranslator.matchEnd(of: "Where?", to: "어디"), "Where?")
 }

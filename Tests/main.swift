@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 var checks = 0
 var failures = 0
@@ -10,10 +10,24 @@ func expect<T: Equatable>(_ value: T, _ expected: T, _ note: String = "", line: 
     print("\(file):\(line): \(note.isEmpty ? "" : note + ": ")got \(value), expected \(expected)")
 }
 
+InputController.panel.window.alphaValue = 0  // the tests work on the real panel, out of sight
+Panel.clipboard = NSPasteboard(name: .init("dev.baro.tests"))
+Settings.store = UserDefaults(suiteName: "dev.baro.tests")!
+Settings.store.removePersistentDomain(forName: "dev.baro.tests")
+
 composerTests()
 readingTests()
 sentencesTests()
 controllerTests()
+keptTests()
+highlightTests()
+panelTests()
+spotTests()
+passageTests()
+cloudTests()
+fallbackTests()
+
+Settings.store.removePersistentDomain(forName: "dev.baro.tests")
 
 print("\(checks) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

@@ -50,6 +50,14 @@ struct Composer {
     private var before: [Piece] = []
     private var after = ""  // right of the caret
 
+    init() {}
+
+    /// Takes up text that was typed before.
+    init(before: String, after: String) {
+        settle(before)
+        self.after = after
+    }
+
     var isEmpty: Bool { before.isEmpty && after.isEmpty }
 
     /// What the field shows. The word at the caret may still change its reading.
@@ -60,6 +68,9 @@ struct Composer {
 
     /// Where the caret is in `text`, in UTF-16 units.
     var caret: Int { beforeCaret(isOpen: true).utf16.count }
+
+    /// Where it is in `finishedText`.
+    var finishedCaret: Int { beforeCaret(isOpen: false).utf16.count }
 
     private func beforeCaret(isOpen: Bool) -> String {
         Context.read(before, after: after, isOpen: isOpen).joined()
