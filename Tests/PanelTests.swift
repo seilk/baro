@@ -7,7 +7,7 @@ func panelTests() {
     let terms = "draft model: 다음 토큰을 미리 제안하는 작은 모델"
     let window = InputController.panel.window
     let text = window.contentView!.first(PanelText.self)!
-    let button = window.contentView!.all(NSButton.self).first { $0.toolTip == "Copy" }!
+    let button = window.contentView!.first(CopyButton.self)!
     let place = Panel.Place(first: NSRect(x: 400, y: 500, width: 300, height: 16), last: NSRect(x: 400, y: 500, width: 300, height: 16))
     var clipboard: String? { Panel.clipboard.string(forType: .string) }
     var s = Session()
@@ -48,9 +48,7 @@ func panelTests() {
         }
     }
     func press() {
-        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-        NSApplication.shared.postEvent(event(.leftMouseUp, point), atStart: false)
-        window.sendEvent(event(.leftMouseDown, point))
+        click(button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil), 1)
     }
 
     // Dragging selects whole words, in both directions, and what is selected is copied at once
@@ -94,7 +92,7 @@ func panelTests() {
 
     // The button takes the whole translation without the notes below it, or what is selected
     open(korean, isDone: false)
-    expect(button.isEnabled, false, "not before it is finished")
+    expect(button.isHidden, true, "not before it is finished")
     open(korean + "\n---\n" + terms)
     press()
     expect(clipboard, korean)
@@ -127,26 +125,25 @@ func panelTests() {
     s = Session()
     s.controller.deactivateServer(s.field)
     Highlighter.shared.show(original, at: place, isReplaceable: false)
-    let opened = window.frame
+    let opened = window.place
     expect(opened.height > 60, true, "\(opened)")
     for end in [5, 40, 80] {
         s.translator.reply(.preview(String(korean.prefix(end))))
-        expect(window.frame, opened)
+        expect(window.place, opened)
     }
     s.translator.reply(.done(korean + "\n---\n" + terms))
-    expect([window.frame.minX, window.frame.maxY, window.frame.width], [opened.minX, opened.maxY, opened.width])
+    expect([window.place.minX, window.place.maxY, window.place.width], [opened.minX, opened.maxY, opened.width])
 
     // Unless the user has dragged it somewhere else
     window.setFrameOrigin(NSPoint(x: window.frame.minX + 120, y: window.frame.minY - 60))
-    let dragged = window.frame
     s.translator.reply(.done(korean))
-    expect([window.frame.minX, window.frame.maxY], [dragged.minX, dragged.maxY])
+    expect([window.place.minX, window.place.maxY], [opened.minX + 120, opened.maxY - 60])
 
     // A long translation scrolls, to the very end. Dragging past the edge selects on from there.
     let scroll = window.contentView!.first(NSScrollView.self)!
     var visible: NSRect { scroll.documentVisibleRect }
     open((1...60).map { "\($0)번째 문장은 창에 다 들어가지 않을 만큼 길게 쓴다." }.joined(separator: " ") + "\n---\n" + terms)
-    expect(NSScreen.screens[0].frame.contains(window.frame), true)
+    expect(NSScreen.screens[0].frame.contains(window.place), true)
     expect(text.frame.height > visible.height + 100, true)
     expect(visible.minY, 0)
     drag(spot("2번째"), NSPoint(x: spot("2번째").x, y: 2))
@@ -167,12 +164,12 @@ func panelTests() {
     expect(visible.maxY, text.frame.height, "stays")
 
     // Letsur is out of reach: the panel says so below the text, before and after the translation is there. It is never copied.
-    let note = window.contentView!.all(NSTextField.self).first { $0.cell!.wraps }!
+    var note: NSTextField { InputController.panel.window.contentView!.all(NSTextField.self).first { $0.cell!.wraps }! }
     let notice = "No internet connection, using Hy-MT3 7B on this Mac"
     func isComplete() -> Bool {
         let all = note.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: note.frame.width, height: 1000))
         return !note.isHidden && note.stringValue.hasSuffix(notice) && note.frame.height >= all.height && note.superview!.bounds.contains(note.frame)
-            && !note.frame.intersects(text.enclosingScrollView!.frame)
+            && !note.frame.intersects(note.superview!.first(NSScrollView.self)!.frame)
     }
     for original in ["Hi!", original] {
         open("", isDone: false)
@@ -217,6 +214,122 @@ func panelTests() {
     expect(clipboard, "역이 어디예요?")
     expect(s.key(kVK_Return), false)
     expect(s.field.text, "역이 어디예요?")
+
+    // When it could not be translated, there is nothing to insert or to copy
+    s = Session()
+    s.field.insertText("Where is the station?", replacementRange: InputController.nowhere)
+    s.field.click(NSRange(location: 0, length: 21), s.controller)
+    Highlighter.shared.show("Where is the station?", at: place, isReplaceable: true)
+    s.translator.reply(.failed)
+    expect(text.content.string, "Baro could not translate this.")
+    expect(button.isHidden, true)
+    s.key(kVK_Return)
+    expect(s.field.text.hasPrefix("Baro"), false, s.field.text)
+
+    // After Return the glass settles on the English and is gone. Whoever types on sees the next translation at once.
+    for (isTyping, isStill) in [(false, false), (true, false), (false, true)] {
+        Look.isStill = { isStill }
+        s = Session()
+        s.type("dkssud?")
+        s.translator.reply(.done("Hi?"))
+        let glass = InputController.panel.window
+        s.key(kVK_Return)
+        expect(s.field.text, "Hi?")
+        expect(InputController.panel.owner, nil)
+        expect(glass.isVisible, !isStill)
+        if isTyping { s.type("dkssud?") }
+        s.wait(0.5)
+        expect(glass.isVisible, isTyping)
+        expect(InputController.panel.owner, isTyping ? .typing : nil)
+        s.key(kVK_Escape)
+        expect(glass.isOpen, false)
+        s.wait(0.3)
+        expect(glass.isVisible, false)
+    }
+
+    // The button to close it is only there while the mouse is on the glass. A panel that opens under the mouse does not count.
+    var mouse = NSPoint(x: 1, y: 1)
+    Glass.mouse = { mouse }
+    let close = window.close
+    func hover(_ isOver: Bool) {
+        let move = event(.mouseMoved, .zero)
+        if isOver { window.content.mouseMoved(with: move) } else { window.content.mouseExited(with: move) }
+    }
+    for isStill in [true, false] {
+        Look.isStill = { isStill }
+        open(korean)
+        expect(close.isHidden, true)
+        hover(true)
+        expect(close.isHidden, true, "the mouse has not moved")
+        mouse.x += 1
+        hover(true)
+        expect(close.isHidden, false)
+        hover(false)
+        s.wait(isStill ? 0 : 0.4)
+        expect(close.isHidden, true)
+    }
+    Look.isStill = { true }
+
+    // It does what Esc does: with a highlighted text, while typing, with Return pressed too early, and with text that the app took
+    func state(_ number: Int) {
+        Highlighter.shared.dismiss()
+        s = Session()
+        if number == 0 {
+            s.field.insertText("Where is the station?", replacementRange: InputController.nowhere)
+            s.field.click(NSRange(location: 0, length: 21), s.controller)
+            Highlighter.shared.show("Where is the station?", at: place, isReplaceable: true)
+            s.translator.reply(.done("역이 어디예요?"))
+        } else {
+            s.type("dkssud?")
+            if number == 2 { s.key(kVK_Return) } else { s.translator.reply(.done("Hi?")) }
+            if number == 3 {
+                s.controller.commitComposition(s.field)
+                s.wait(0.05)
+            }
+        }
+    }
+    for number in 0...3 {
+        var results: [String] = []
+        for isKey in [true, false] {
+            state(number)
+            expect(window.isOpen, true)
+            if isKey {
+                expect(s.key(kVK_Escape), false)
+            } else {
+                mouse.x += 1
+                hover(true)
+                click(close.convert(NSPoint(x: close.bounds.midX, y: close.bounds.midY), to: nil), 1)
+            }
+            expect(window.isOpen, false, "\(number) \(isKey)")
+            expect(InputController.panel.owner, nil)
+            s.translator.reply(.done("too late"))
+            results.append("\(s.field.text)|\(s.field.marked)|\(s.field.selection)|\(Highlighter.shared.isShowing)")
+            expect(s.key(kVK_Return), true, "Return is the app's again")
+        }
+        expect(results[1], results[0], "\(number)")
+    }
+
+    // A click on the green key does what Return does
+    for number in 0...3 {
+        state(number)
+        let key = window.contentView!.first(ReturnKey.self)!
+        click(key.convert(NSPoint(x: key.bounds.midX, y: key.bounds.midY), to: nil), 1)
+        if number == 2 { s.translator.reply(.done("Hi?")) }
+        s.wait(0.05)
+        expect(s.field.text, number == 0 ? "역이 어디예요?" : "Hi?", "\(number)")
+        expect(s.field.marked, "")
+        expect(InputController.panel.owner, nil)
+    }
+
+    // What is being typed can be selected and copied in the panel too, and typing goes on
+    s = Session()
+    s.type("dkssud?")
+    s.translator.reply(.done("Hi there, how are you?"))
+    drag(spot("there"), spot("how", 1))
+    expect(clipboard, "there, how")
+    s.type("gg")
+    expect(s.field.marked, "안녕?ㅎㅎ")
+    s.key(kVK_Escape)
 
     Panel.clipboard.releaseGlobally()
 }

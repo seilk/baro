@@ -16,12 +16,38 @@ enum Selection {
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
     }
 
-    static func read(from app: NSRunningApplication) -> Found? {
+    /// The front window of an app, as far as it is on the screen.
+    static func window(of app: NSRunningApplication) -> NSRect? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        for window in windows where window[kCGWindowOwnerPID] as? pid_t == app.processIdentifier && window[kCGWindowLayer] as? Int == 0 {
+            guard let bounds = window[kCGWindowBounds], let rect = CGRect(dictionaryRepresentation: bounds as! CFDictionary), rect.height > 80 else { continue }
+            let frame = flipped(rect), parts = NSScreen.screens.map { $0.visibleFrame.intersection(frame) }
+            return parts.max { $0.width * $0.height < $1.width * $1.height }
+        }
+        return nil
+    }
+
+    /// Accessibility and the window list count from the top left of the first screen, AppKit from its bottom left.
+    fileprivate static func flipped(_ rect: CGRect) -> NSRect {
+        NSRect(x: rect.minX, y: (NSScreen.screens.first?.frame.maxY ?? 0) - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    /// `isLong`: it may be a whole page, which some apps take a while to copy.
+    static func read(from app: NSRunningApplication, isLong: Bool = false) -> Found? {
         let element = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(element, 0.5)
-        if let focused = element.element(kAXFocusedUIElementAttribute), let found = selection(in: focused) { return found }
+        func find() -> Found? { element.element(kAXFocusedUIElementAttribute).flatMap(selection) }
+        if let found = find() { return found }
+        guard drawsItsOwnText(app) else {
+            // Safari's pages only wake up at the first question, and answer the next one
+            for _ in 0..<3 {
+                usleep(70_000)
+                if let found = find() { return found }
+            }
+            return nil
+        }
         // Browsers keep the text of a page to themselves, and PDFs even more so. Their own Copy command still knows it.
-        guard drawsItsOwnText(app), let text = copied(from: element) else { return nil }
+        guard !isCanvas(element), let text = copied(from: element, within: isLong ? 1.5 : 0.4) else { return nil }
         return Found(text: text)
     }
 
@@ -58,8 +84,18 @@ enum Selection {
         }
     }
 
+    /// Tables and drawings, where one can see that something was copied. "Budget - Google Sheets - Google Chrome"
+    private static func isCanvas(_ app: AXUIElement) -> Bool {
+        let title = app.element(kAXFocusedWindowAttribute)?.string(kAXTitleAttribute) ?? ""
+        let parts = title.replacingOccurrences(of: "–", with: "-").components(separatedBy: " - ")
+        return !Set(parts).isDisjoint(with: ["Google Sheets", "Google 스프레드시트", "Figma", "FigJam", "Miro", "Airtable"])
+    }
+
+    /// When the user last copied something, which has to stay on the clipboard.
+    static var userCopied = Date.distantPast
+
     /// Presses Edit > Copy, takes the text and puts back what was on the clipboard before.
-    private static func copied(from app: AXUIElement) -> String? {
+    private static func copied(from app: AXUIElement, within seconds: Double) -> String? {
         guard let copy = menuItem("C", of: app), copy.value(kAXEnabledAttribute) as? Bool != false else { return nil }
         let clipboard = NSPasteboard.general
         let before = (clipboard.pasteboardItems ?? []).map { item in
@@ -70,14 +106,17 @@ enum Selection {
         let count = clipboard.changeCount
         guard AXUIElementPerformAction(copy, kAXPressAction as CFString) == .success else { return nil }
         var text: String?
-        for _ in 0..<40 where text == nil {
+        for _ in 0..<Int(seconds * 100) where text == nil {
             usleep(10_000)
             if clipboard.changeCount != count { text = clipboard.string(forType: .string) }  // the text comes after the change
         }
         guard clipboard.changeCount != count else { return nil }
         let isWholeLine = clipboard.data(forType: .init("org.chromium.web-custom-data"))?.range(of: wholeLine) != nil
-        clipboard.clearContents()
-        clipboard.writeObjects(before)
+        // If they did so in the meantime, it is the same text that is there now
+        if -userCopied.timeIntervalSinceNow > seconds + 0.2 {
+            clipboard.clearContents()
+            clipboard.writeObjects(before)
+        }
         return isWholeLine || text?.isEmpty != false ? nil : text
     }
 
@@ -115,12 +154,10 @@ private extension AXUIElement {
 
     var children: [AXUIElement] { value(kAXChildrenAttribute) as? [AXUIElement] ?? [] }
 
-    /// Accessibility counts from the top left of the first screen, AppKit from its bottom left.
     func rect(_ name: String, for parameter: CFTypeRef) -> NSRect? {
         guard let value = value(name, for: parameter), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var rect = CGRect.zero
         guard AXValueGetValue(value as! AXValue, .cgRect, &rect), rect.width > 0, rect.height > 0 else { return nil }
-        let top = NSScreen.screens.first?.frame.maxY ?? 0
-        return NSRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
+        return Selection.flipped(rect)
     }
 }

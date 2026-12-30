@@ -5,7 +5,11 @@ import InputMethodKit
 @objc(BaroInputController)
 final class InputController: IMKInputController {
     static var translator = Translator(modelPath: Settings.model?.path ?? "", cache: Settings.cache.appending(path: "examples.state").path)
-    static let panel = Panel()
+    static let panel = {
+        let panel = Panel()
+        (panel.onReturn, panel.onClose) = (InputController.pressReturn, InputController.pressEscape)
+        return panel
+    }()
     static let nowhere = NSRange(location: NSNotFound, length: NSNotFound)
 
     /// The controller of the field with the caret. Apps often take the caret away and give it back a moment later, and
@@ -22,7 +26,7 @@ final class InputController: IMKInputController {
         var korean = ""
         var english: String?
         var isStale = true  // `english` is still that of an older version
-        var notice: String?  // Letsur is out of reach
+        var notice: Notice?
         var pause: Timer?
         var place: Panel.Place?
     }
@@ -98,6 +102,7 @@ final class InputController: IMKInputController {
             letGo(in: client)
             return false  // the click is for the app
         }
+        Highlighter.shared.noticed(event)
         let modifiers = event.modifierFlags.intersection([.command, .control, .option])
         let editing = EditingKey(event)
         if composer.isEmpty, waiting == nil {
@@ -175,6 +180,28 @@ final class InputController: IMKInputController {
     /// 3시에 만나요: a digit or an opening quote belongs to the sentence that follows it.
     private static func opensSentence(_ characters: String) -> Bool {
         characters.allSatisfy { "0123456789\"'([".contains($0) }
+    }
+
+    // MARK: - Buttons on the panel
+
+    /// The same as the key.
+    private static func pressReturn() {
+        guard let controller = active, let client = controller.field else { return }
+        if Highlighter.shared.isShowing {
+            _ = Highlighter.shared.insert(in: client)
+        } else if !controller.composer.isEmpty {
+            _ = controller.insertEnglish(in: client)
+        } else if kept != nil {
+            kept!.wantsEnglish = true
+            controller.lookForKept(after: [0])
+        }
+    }
+
+    /// The same as the key.
+    private static func pressEscape() {
+        if Highlighter.shared.isShowing { return Highlighter.shared.dismiss() }
+        guard let controller = active, let client = controller.field, controller.isComposing else { return forget() }
+        controller.keepKorean(in: client)
     }
 
     // MARK: - Moving and selecting
@@ -273,7 +300,7 @@ final class InputController: IMKInputController {
             return false
         }
         if !Self.draft.isStale, let english = Self.draft.english {
-            finish(with: english, in: client)
+            finish(with: english, in: client, isEnglish: true)
         } else {
             (waiting, composer) = (composer, Composer())
             update(client)
@@ -290,11 +317,12 @@ final class InputController: IMKInputController {
     }
 
     /// Replaces the underlined text. Anything typed since Return was pressed starts the next sentence.
-    private func finish(with text: String, in client: IMKTextInput) {
+    private func finish(with text: String, in client: IMKTextInput, isEnglish: Bool = false) {
+        let original = (waiting ?? composer).finishedText
         if waiting == nil { composer = Composer() }
         waiting = nil
-        Self.forget()
         client.insertText(text, replacementRange: Self.nowhere)
+        Self.forget(insteadOf: isEnglish && composer.isEmpty ? original : nil)
         if !composer.isEmpty { update(client) }
     }
 
@@ -409,21 +437,35 @@ final class InputController: IMKInputController {
 
     /// Only for when no key is being handled. During one, browsers ignore the range.
     private func replace(_ range: NSRange, with english: String, in client: IMKTextInput) {
-        Self.forget()
         Log.session.info("replaced the kept text")
         client.insertText(english, replacementRange: range)
+        Self.forget(insteadOf: Self.draft.korean)
     }
 
     // MARK: - Highlighted text
 
+    var isComposing: Bool { !composer.isEmpty || waiting != nil }
+
+    /// The translation of this text is there already.
+    static func isShowing(_ text: String) -> Bool {
+        panel.owner == .typing && kept?.text.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// What is highlighted in this field, and where.
     func highlighted() -> (text: String, place: Panel.Place?)? {
-        guard composer.isEmpty, waiting == nil, let client = field else { return nil }
+        guard !isComposing, let client = field else { return nil }
         let range = client.selectedRange()
         guard range.location != NSNotFound, range.length > 0, range.length <= Passage.longest * 2,
             let text = client.attributedSubstring(from: range)?.string, !text.isEmpty
         else { return nil }
         return (text, Self.place(of: range, in: client))
+    }
+
+    /// The line in which the highlighted text begins. That is all that Chromium knows about its place.
+    var firstLine: NSRect? {
+        var line = NSRect.zero
+        field?.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
+        return line.height > 4 ? line : nil
     }
 
     func replaceHighlighted(with text: String) {
@@ -469,11 +511,11 @@ final class InputController: IMKInputController {
         switch update {
         case .preview(let text):
             if text.count > draft.english?.count ?? 0 { draft.english = text }
-        case .switched(let notice): draft.notice = notice
+        case .switched(let notice): draft.notice = .offline(notice)
         case .done(let text):
             (draft.english, draft.isStale) = (text, asked != draft.korean)
             guard !draft.isStale, let controller, let client = controller.field else { break }
-            if controller.waiting != nil { return controller.finish(with: text, in: client) }
+            if controller.waiting != nil { return controller.finish(with: text, in: client, isEnglish: true) }
             if kept?.wantsEnglish == true, let range = kept?.range(in: client) { return controller.replace(range, with: text, in: client) }
         case .failed:
             if let controller, controller.waiting != nil, let client = controller.field { return controller.keepKorean(in: client) }
@@ -482,22 +524,23 @@ final class InputController: IMKInputController {
         if panel.owner == .typing { showDraft() }
     }
 
-    private static func forget() {
+    /// `original` is the Korean that the English has just taken the place of.
+    private static func forget(insteadOf original: String? = nil) {
         draft.pause?.invalidate()
         translator.cancel()
+        if let original { panel.land(for: .typing, on: draft.place, original: original) } else { panel.hide(for: .typing) }
         (draft, kept) = (Draft(), nil)
         stopLooking()
-        panel.hide(for: .typing)
     }
 
     // MARK: - Panel
 
     private static func showDraft() {
         guard let place = draft.place else { return }
-        let text = NSAttributedString(string: draft.english ?? "…", attributes: [
-            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: draft.isStale ? NSColor.secondaryLabelColor : .labelColor,
-        ])
-        panel.showTyping(text, insertion: draft.isStale ? .soon : .now, notice: draft.notice, at: place)
+        let hasFailed = draft.korean.isEmpty
+        let text = Look.typeset(draft.english ?? "", .typing, color: draft.isStale && !hasFailed ? .secondaryLabelColor : .labelColor)
+        let insertion: Panel.Insertion = hasFailed ? .never : !draft.isStale ? .now : active?.waiting != nil || kept?.wantsEnglish == true ? .held : .soon
+        panel.showTyping(text, insertion: insertion, notice: draft.notice, at: place)
     }
 
     /// Where the underlined text is.

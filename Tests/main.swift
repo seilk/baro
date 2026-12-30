@@ -11,6 +11,7 @@ func expect<T: Equatable>(_ value: T, _ expected: T, _ note: String = "", line: 
 }
 
 InputController.panel.window.alphaValue = 0  // the tests work on the real panel, out of sight
+Look.isStill = { true }  // and at once
 Panel.clipboard = NSPasteboard(name: .init("dev.baro.tests"))
 Settings.store = UserDefaults(suiteName: "dev.baro.tests")!
 Settings.store.removePersistentDomain(forName: "dev.baro.tests")
@@ -25,6 +26,7 @@ controllerTests()
 editingTests()
 keptTests()
 highlightTests()
+keyboardTests()
 panelTests()
 spotTests()
 passageTests()

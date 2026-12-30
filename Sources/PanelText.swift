@@ -1,8 +1,8 @@
 import AppKit
 
-/// The text in the panel. The panel never has the focus, so this does by itself what a text view would do: dragging selects
+/// The text on the glass. The panel never has the focus, so this does by itself what a text view would do: dragging selects
 /// whole words, a double click one word and a triple click a sentence.
-final class PanelText: NSView {
+final class PanelText: Flipped, NSLayoutManagerDelegate {
     /// The mouse was let go with something selected.
     var onSelect: () -> Void = {}
 
@@ -12,30 +12,57 @@ final class PanelText: NSView {
     private var selected = NSRange(location: 0, length: 0) { didSet { needsDisplay = true } }
     private var pressed: (point: NSPoint, block: NSRange, bySentence: Bool)?
     private var scrolling: Timer?
-    private let missing = GreyLines()
+    private let cursor = CALayer()  // where more text is about to come
+    private var rule: CGFloat?  // a fine line above the terms
 
     init() {
         super.init(frame: .zero)
+        wantsLayer = true
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
-        container.lineFragmentPadding = Self.padding
-        addSubview(missing)
+        layout.delegate = self
+        container.lineFragmentPadding = 0
+        (cursor.isHidden, cursor.cornerRadius, cursor.anchorPoint) = (true, 1, .zero)
+        cursor.bounds.size = NSSize(width: 2, height: 16)
+        layer!.addSublayer(cursor)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    private static let padding: CGFloat = 2
-
     var content: NSAttributedString { storage }
 
-    /// While the rest is still to come, grey lines take its place down to `bottom`.
-    func set(_ content: NSAttributedString, until bottom: CGFloat? = nil) {
-        // What is selected stays selected while the rest of a translation arrives
-        let (old, new, end) = (storage.string as NSString, content.string as NSString, NSMaxRange(selected))
-        if new.length < end || new.substring(to: end) != old.substring(to: end) { deselect() }
-        storage.setAttributedString(content)
-        missing.bottom = bottom
-        needsDisplay = true
+    /// `isComing`: this is not all of it yet. A cursor blinks where the rest will be.
+    func set(_ content: NSAttributedString, isComing: Bool = false) {
+        let isNew = !storage.isEqual(to: content)
+        if isNew {
+            // What is selected stays selected while the rest of a translation arrives
+            let (old, new, end) = (storage.string as NSString, content.string as NSString, NSMaxRange(selected))
+            if new.length < end || new.substring(to: end) != old.substring(to: end) { deselect() }
+            rule = nil
+            if content.length > 0, window?.isVisible == true, !Look.isStill() {
+                let change = CATransition()
+                (change.type, change.duration) = (.fade, 0.15)
+                layer!.add(change, forKey: "change")
+            }
+            storage.setAttributedString(content)
+            needsDisplay = true
+        }
+        if isNew || cursor.isHidden == isComing { blink(isComing) }
+    }
+
+    /// As in any text field, the cursor stands still for a moment after each change, and then it blinks.
+    private func blink(_ isOn: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cursor.isHidden = !isOn
+        cursor.removeAllAnimations()
+        if isOn, !Look.isStill() {
+            let blink = CAKeyframeAnimation(keyPath: "opacity")
+            (blink.values, blink.keyTimes) = ([1, 1, 0, 0, 1], [0, 0.5, 0.6, 0.9, 1])
+            (blink.duration, blink.repeatCount) = (1.1, .infinity)
+            cursor.add(blink, forKey: "blink")
+        }
+        CATransaction.commit()
     }
 
     var selection: String? {
@@ -46,13 +73,23 @@ final class PanelText: NSView {
         (selected, pressed) = (NSRange(location: 0, length: 0), nil)
     }
 
+    // MARK: - Lines
+
     /// Breaks the lines for this width.
     func size(within width: CGFloat) -> NSSize {
-        container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        if container.size.width != width { container.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
         layout.ensureLayout(for: container)
         let used = layout.usedRect(for: container)
-        missing.lines = storage.length == 0 ? 0 : (used.maxY / GreyLines.pitch).rounded(.up)
-        return NSSize(width: ceil(used.maxX), height: ceil(used.maxY))
+        if !cursor.isHidden { placeCursor() }
+        return NSSize(width: ceil(used.maxX), height: ceil(max(used.maxY, storage.length == 0 ? Look.Line.typing.height : 0)))
+    }
+
+    /// How high the last line is.
+    var lastLine: CGFloat {
+        guard storage.length > 0, let line = storage.attribute(Look.Line.key, at: storage.length - 1, effectiveRange: nil) as? Look.Line else {
+            return Look.Line.typing.height
+        }
+        return line.height
     }
 
     /// The same for any text.
@@ -62,21 +99,45 @@ final class PanelText: NSView {
         return other.size(within: width)
     }
 
-    override func setFrameSize(_ size: NSSize) {
-        super.setFrameSize(size)
-        missing.frame = bounds
+    private func placeCursor() {
+        let count = layout.numberOfGlyphs
+        let last = count == 0 ? NSRect(x: -1, y: 0, width: 0, height: Look.Line.typing.height) : layout.lineFragmentUsedRect(forGlyphAt: count - 1, effectiveRange: nil)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cursor.position = NSPoint(x: last.maxX + 1, y: (last.midY - cursor.bounds.height / 2).rounded())
+        CATransaction.commit()
     }
 
-    override var isFlipped: Bool { true }
+    func layoutManager(
+        _ manager: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>, lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>,
+        baselineOffset: UnsafeMutablePointer<CGFloat>, in container: NSTextContainer, forGlyphRange range: NSRange
+    ) -> Bool {
+        let index = manager.characterIndexForGlyph(at: range.location)
+        guard let line = storage.attribute(Look.Line.key, at: index, effectiveRange: nil) as? Look.Line else { return false }
+        let isFirst = index == 0 || (storage.string as NSString).character(at: index - 1) == 10
+        let before = isFirst && rect.pointee.minY > 0 ? line.before : 0
+        if before > 0 { rule = rect.pointee.minY + (before / 2).rounded() }
+        (rect.pointee.size.height, used.pointee.size.height) = (before + line.height, before + line.height)
+        baselineOffset.pointee = before + line.baseline
+        return true
+    }
+
+    // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
+        let visible = layout.glyphRange(forBoundingRect: dirtyRect, in: container)
         if selected.length > 0 {
-            NSColor.selectedTextBackgroundColor.setFill()
+            Look.selection.setFill()
             layout.enumerateEnclosingRects(
                 forGlyphRange: layout.glyphRange(forCharacterRange: selected, actualCharacterRange: nil),
                 withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in rect.fill() }
         }
-        layout.drawGlyphs(forGlyphRange: layout.glyphRange(for: container), at: .zero)
+        if let rule {
+            NSColor.separatorColor.setFill()
+            NSRect(x: 0, y: rule, width: bounds.width, height: 1 / (window?.backingScaleFactor ?? 2)).fill()
+        }
+        layout.drawGlyphs(forGlyphRange: visible, at: .zero)
+        cursor.backgroundColor = Look.green.cgColor
     }
 
     // MARK: - Mouse
@@ -150,44 +211,5 @@ final class PanelText: NSView {
         let first = string.rangeOfCharacter(from: characters.inverted, range: range)
         let last = string.rangeOfCharacter(from: characters.inverted, options: .backwards, range: range)
         return first.location == NSNotFound ? range : NSUnionRange(first, last)
-    }
-}
-
-/// Lines of text that are still to come. They breathe slowly, so that a wait does not look like the end.
-private final class GreyLines: NSView {
-    var lines: CGFloat = 0 { didSet { needsDisplay = true } }  // that are already there
-    var bottom: CGFloat? {
-        didSet {
-            isHidden = bottom == nil
-            needsDisplay = true
-        }
-    }
-
-    static let pitch: CGFloat = 20  // from one line of text to the next
-
-    init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        isHidden = true
-        let breath = CABasicAnimation(keyPath: "opacity")
-        (breath.fromValue, breath.toValue, breath.duration) = (1, 0.45, 0.9)
-        (breath.autoreverses, breath.repeatCount) = (true, .infinity)
-        breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        layer!.add(breath, forKey: "breath")
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let bottom else { return }
-        NSColor.quaternaryLabelColor.setFill()
-        let all = (bottom / Self.pitch).rounded(.up)
-        for line in stride(from: lines, to: all, by: 1) {
-            let width = (bounds.width - 4) * (line == all - 1 && all > 1 ? 0.6 : 1)
-            NSBezierPath(roundedRect: NSRect(x: 2, y: line * Self.pitch + 4.5, width: width, height: 9), xRadius: 4.5, yRadius: 4.5).fill()
-        }
     }
 }

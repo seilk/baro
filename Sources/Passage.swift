@@ -5,6 +5,15 @@ import NaturalLanguage
 enum Passage {
     static let longest = 5000  // characters
 
+    /// The lines of a text put together again. Of a very long one only as much as is translated at once, up to the end of a sentence.
+    static func cut(_ text: String) -> (passage: String, isCut: Bool) {
+        let part = text.prefix(longest * 2), passage = unwrap(String(part)), start = passage.prefix(longest)
+        if part.endIndex == text.endIndex, start.endIndex == passage.endIndex { return (passage, false) }
+        let end = start.lastIndex { ".!?。\n".contains($0) }.map(start.index(after:)) ?? start.endIndex
+        let whole = start.distance(from: start.startIndex, to: end) > longest / 2 ? start[..<end] : start
+        return (whole.trimmingCharacters(in: .whitespacesAndNewlines), true)
+    }
+
     /// The language to turn a text into. Nil when it is better left alone: a name, a path, a number, a line of code.
     static func target(of text: String, inCode: Bool = false) -> Language? {
         guard isProse(text, inCode: inCode) else { return nil }
@@ -28,6 +37,15 @@ enum Passage {
         if inCode, words.count < 4 { return false }
         return letters * 100 >= text.filter { !$0.isWhitespace }.count * 60 && marks * 100 <= text.count * 6
     }
+
+    /// Whether this is a piece of a program, however well explained in between. Before its lines are put together.
+    static func isCode(_ text: String) -> Bool {
+        let lines = text.prefix(longest).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return lines.count > 3 && lines.filter { $0.contains(codeLine) && !$0.contains(where: \.isHangul) }.count * 3 >= lines.count
+    }
+
+    /// What a line of code ends or begins with, or has inside. A comment is none.
+    private static let codeLine = #/^(?!//|\*|/\*)(?:.*[{};\\(\[]$|[)\]}]|.*[A-Za-z0-9_\])]\(|.* (?:=|==|!=|->|=>|&&|\|\||\+=|:=) |.*::|</?[A-Za-z]|"[\w-]+":|(?:import|from|return|let|var|const|def|func|fn|class|struct|enum|case|if|else|for|while|#include|#define|export|echo)\b.*[:(){}"'./]$)/#
 
     /// PDFs break every line where the column ends, sometimes inside a word. Real paragraphs stay apart.
     static func unwrap(_ text: String) -> String {

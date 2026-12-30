@@ -12,24 +12,24 @@ func spotTests() {
                         let place = Panel.Place(
                             first: NSRect(x: text.minX, y: text.maxY - 16, width: text.width, height: 16),
                             last: NSRect(x: text.minX, y: text.minY, width: text.width, height: 16), isWhole: true)
-                        let guess = { (width: CGFloat) -> CGFloat in (letters * 12.5 / (width - 46)).rounded(.up) * 20 + 14 }
-                        let spot = Spot(at: place, indent: 11, on: screen, height: guess)
+                        let guess = { (width: CGFloat) -> CGFloat in (letters * 12.5 / (width - 58)).rounded(.up) * 23 + 24 }
+                        let spot = Spot(at: place, indent: 16, on: screen, height: guess)
                         func frame(_ height: CGFloat) -> NSRect {
                             let height = min(height, spot.limit)
                             return NSRect(x: spot.x, y: spot.top(for: height) - height, width: spot.width, height: height)
                         }
                         let name = "\(letters) letters for \(text) on \(screen)"
-                        let (opened, finished) = (frame(guess(spot.width)), frame(guess(spot.width) + 45))
+                        let (opened, finished) = (frame(guess(spot.width)), frame(guess(spot.width) + 57))
                         expect(screen.contains(opened) && screen.contains(finished), true, "on the screen: \(name)")
                         expect(abs(frame(guess(spot.width) - 20).maxY - opened.maxY) < 0.01, true, "does not move: \(name)")
                         let room = max(text.minY - screen.minY, screen.maxY - text.maxY) - 16
                         let beside = max(text.minX - screen.minX, screen.maxX - text.maxX) - 16
-                        if beside >= 380 || room >= min(guess(516) + 46, (screen.height - 16) * 0.85) {
+                        if beside >= 380 || room >= min(guess(520) + 57, (screen.height - 16) * 0.85) {
                             expect(finished.intersects(text), false, "does not cover the text: \(name)")
                         }
                         // Everything can be read at once if there is so much space
-                        if guess(606) + 45 < (screen.height - 16) * 0.85, spot.width > 500 {
-                            expect(finished.height, guess(spot.width) + 45, "all of it: \(name)")
+                        if guess(600) + 57 < (screen.height - 16) * 0.85, spot.width > 500 {
+                            expect(finished.height, guess(spot.width) + 57, "all of it: \(name)")
                         }
                     }
                 }

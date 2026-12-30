@@ -1,8 +1,8 @@
 import AppKit
 import InputMethodKit
 
-/// Translates what the user highlights with the mouse, in any app. In a field that Baro types into, Return puts the
-/// translation in its place.
+/// Translates what the user highlights with the mouse or the keyboard, in any app. In a field that Baro types into, Return
+/// puts the translation in its place.
 final class Highlighter {
     static let shared = Highlighter()
 
@@ -13,19 +13,25 @@ final class Highlighter {
         let isReplaceable: Bool
         var translation = ""
         var isReady = false
-        var notice: String?  // Letsur is out of reach
+        var hasFailed = false
+        var notice: Notice?
         var wantsReplacing = false  // Return was pressed before the translation was ready
     }
 
     private var current: Highlight?
+    var isShowing: Bool { current != nil }
     private var pressed = NSPoint.zero
     private var search = 0  // the newest one; whatever older ones still find is dropped
+    private var typed = 0  // keys
+    private var handled = 0.0  // when the last one was pressed that came through the input method
+    private var seen = ""  // what was translated last. A key that selects nothing new does not bring it back.
     private var monitors: [Any?] = []
-    private var keys: Any?  // only while a translation is showing
+    private var keys: Any?
     private let queue = DispatchQueue(label: "selection", qos: .userInitiated)
 
-    /// Watches where the mouse is pressed and let go. That needs no permission; reading the text under it may.
+    /// Watches where the mouse is pressed and let go. That needs no permission; watching keys and reading text in other apps do.
     func start() {
+        watchKeys()
         monitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
             self?.saw(event)
         })
@@ -33,6 +39,8 @@ final class Highlighter {
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             self?.dismiss()
+            self?.typed += 1
+            self?.watchKeys()
             InputController.appChanged(to: (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier)
         })
     }
@@ -52,11 +60,14 @@ final class Highlighter {
 
     func released(from start: NSPoint, to end: NSPoint, isSelecting: Bool) {
         InputController.active?.lookForKept()
-        guard Settings[.highlights], isSelecting || hypot(end.x - start.x, end.y - start.y) > 4 else { return }
-        let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        guard !IsSecureEventInputEnabled(), !Self.holdsSecrets(app) else { return }  // a password field, a password manager
+        guard isSelecting || hypot(end.x - start.x, end.y - start.y) > 4, Self.mayLook else { return }
         search += 1
-        look(search, around: Self.place(from: start, to: end), attempts: [0.06, 0.15])
+        look(search, near: Self.place(from: start, to: end), attempts: [0.06, 0.15])
+    }
+
+    /// Not in a password field or a password manager.
+    private static var mayLook: Bool {
+        Settings[.highlights] && !IsSecureEventInputEnabled() && !holdsSecrets(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     }
 
     /// Without better knowledge, the text is where the mouse was.
@@ -65,22 +76,30 @@ final class Highlighter {
         return Panel.Place(first: line(max(start.y, end.y)), last: line(min(start.y, end.y)))
     }
 
-    private func look(_ id: Int, around place: Panel.Place, attempts: [Double]) {
+    /// `mouse` is where it was let go. Text that was selected with the keys may be anywhere in the window.
+    private func look(_ id: Int, near mouse: Panel.Place?, attempts: [Double]) {
         DispatchQueue.main.asyncAfter(deadline: .now() + attempts[0]) { [self] in
             guard id == search else { return }
+            let app = NSWorkspace.shared.frontmostApplication
             if let field = InputController.active {
-                if let found = field.highlighted() {
-                    let isNear = found.place.map { Self.isNear($0.first.union($0.last), place) } ?? false
-                    return show(found.text, at: isNear ? found.place! : place, isReplaceable: true)
+                if field.isComposing { return }
+                if let (text, place) = field.highlighted() {
+                    let bounds = place.map { $0.first.union($0.last) }
+                    if let mouse { return show(text, at: bounds.map { Self.isNear($0, mouse) } == true ? place! : mouse, isReplaceable: true) }
+                    if text == seen || InputController.isShowing(text) { return }
+                    let window = Self.window(of: app), line = bounds == nil ? field.firstLine : nil
+                    return show(text, at: line.flatMap { Self.place(from: $0, of: text, within: window) } ?? Self.place(bounds, within: window), isReplaceable: true)
                 }
-                if attempts.count > 1 { return look(id, around: place, attempts: Array(attempts.dropFirst())) }
+                if attempts.count > 1 { return look(id, near: mouse, attempts: Array(attempts.dropFirst())) }
             }
-            guard Settings[.everywhere], Selection.isAllowed, let app = NSWorkspace.shared.frontmostApplication else { return }
+            guard Settings[.everywhere], Selection.isAllowed, let app else { return }
             queue.async {
-                guard let found = Selection.read(from: app) else { return }
+                guard let found = Selection.read(from: app, isLong: mouse == nil) else { return }
                 DispatchQueue.main.async {
-                    guard id == self.search else { return }
-                    self.show(found.text, at: Self.trim(found.bounds, to: place), isReplaceable: false, inCode: Self.showsCode(app.bundleIdentifier))
+                    guard id == self.search, mouse != nil || found.text != self.seen else { return }
+                    let place = mouse.map { Self.trim(found.bounds, to: $0) }
+                        ?? (found.bounds == nil ? self.current?.place : nil) ?? Self.place(found.bounds, within: Self.window(of: app))
+                    self.show(found.text, at: place, isReplaceable: false, inCode: Self.showsCode(app.bundleIdentifier))
                 }
             }
         }
@@ -93,10 +112,36 @@ final class Highlighter {
 
     private static func trim(_ bounds: NSRect?, to place: Panel.Place) -> Panel.Place {
         guard let bounds, isNear(bounds, place) else { return place }
+        return whole(bounds)
+    }
+
+    private static func whole(_ bounds: NSRect) -> Panel.Place {
         let line = min(bounds.height, 18)
         return Panel.Place(
             first: NSRect(x: bounds.minX, y: bounds.maxY - line, width: bounds.width, height: line),
             last: NSRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: line), isWhole: true)
+    }
+
+    private static func window(of app: NSRunningApplication?) -> NSRect {
+        app.flatMap(Selection.window) ?? NSScreen.main?.visibleFrame ?? .zero
+    }
+
+    /// The part of the text that can be seen. When nobody knows where it is, or it is everywhere, the whole window.
+    static func place(_ bounds: NSRect?, within window: NSRect) -> Panel.Place {
+        let seen = bounds?.intersection(window) ?? .null
+        guard seen.height > 8, seen.height < window.height * 0.7 else { return Panel.Place(first: window, last: window, isWindow: true) }
+        return whole(seen)
+    }
+
+    /// When only the line is known in which the text begins, it takes at least so many more as the window is wide enough for.
+    static func place(from line: NSRect, of text: String, within window: NSRect) -> Panel.Place? {
+        guard window.contains(NSPoint(x: line.midX, y: line.midY)) else { return nil }
+        let room = max(100, min(window.maxX - line.minX - 40, 700))
+        let lines = text.prefix(2000).split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { sum, paragraph in
+            sum + max(1, (Look.typeset(String(paragraph), .typing).size().width * line.height / 17 / room).rounded(.up))
+        }
+        let last = line.offsetBy(dx: 0, dy: max((1 - lines) * line.height * 1.2, window.minY - line.minY))
+        return Panel.Place(first: line, last: last, isGuess: lines > 1 || text.utf16.count > 25)
     }
 
     private static func showsCode(_ app: String?) -> Bool {
@@ -116,14 +161,15 @@ final class Highlighter {
     // MARK: - Translation
 
     func show(_ text: String, at place: Panel.Place, isReplaceable: Bool, inCode: Bool = false) {
-        let passage = Passage.unwrap(text)
-        guard let language = Passage.target(of: passage, inCode: inCode) else { return }
+        let (passage, isCut) = Passage.cut(text)
+        seen = text
+        guard passage != current?.text, !Passage.isCode(text), let language = Passage.target(of: passage, inCode: inCode) else { return }
         dismiss()
         Log.session.info("highlight: \(passage.count) characters to \(language.rawValue, privacy: .public), replaceable \(isReplaceable)")
         InputController.stopLooking()
         InputController.panel.hide(for: .typing)
-        current = Highlight(text: passage, language: language, place: place, isReplaceable: isReplaceable)
-        if keys == nil { keys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] in self?.sawKey($0) } }
+        current = Highlight(text: passage, language: language, place: place, isReplaceable: isReplaceable && !isCut)
+        if isCut { current!.notice = .cut("The first \(passage.count.formatted()) of \(text.utf16.count.formatted()) characters") }
         refresh()
         InputController.translator.translate(passage, to: language) { [weak self] in self?.received($0) }
     }
@@ -132,14 +178,14 @@ final class Highlighter {
         guard current != nil else { return }
         switch update {
         case .preview(let text): current!.translation = text
-        case .switched(let notice): (current!.translation, current!.notice) = ("", notice)
+        case .switched(let notice): (current!.translation, current!.notice) = ("", .offline(notice))
         case .done(let text):
             (current!.translation, current!.isReady) = (text, true)
             if current!.wantsReplacing, let field = InputController.active {
                 field.replaceHighlighted(with: Passage.parts(of: text).text)
-                return dismiss()
+                return dismiss(isInserted: true)
             }
-        case .failed: (current!.translation, current!.isReady) = ("Baro could not translate this.", true)
+        case .failed: (current!.translation, current!.hasFailed) = ("Baro could not translate this.", true)
         }
         refresh()
     }
@@ -147,10 +193,11 @@ final class Highlighter {
     private func refresh() {
         guard let current else { return }
         let parts = Passage.parts(of: current.translation)
+        let insertion: Panel.Insertion = !current.isReplaceable || current.hasFailed ? .never : current.isReady ? .now : current.wantsReplacing ? .held : .soon
         InputController.panel.showTranslation(
-            Self.typeset(parts.text, parts.terms), guess: current.isReady ? nil : Self.guess(for: current.text, in: current.language),
-            insertion: !current.isReplaceable ? .never : current.isReady ? .now : .soon, copying: current.isReady ? parts.text : nil,
-            notice: current.notice, at: current.place)
+            Look.typeset(parts.text, parts.terms),
+            guess: current.isReady || current.hasFailed ? nil : Self.guess(for: current.text, in: current.language),
+            insertion: insertion, copying: current.isReady ? parts.text : nil, notice: current.notice, at: current.place)
     }
 
     /// Something about as long as the translation is going to be.
@@ -165,72 +212,97 @@ final class Highlighter {
             }
         }
         let (word, ratio) = language == .korean ? ("가나다 ", 0.57) : ("words ", 1)
-        return typeset(String(repeating: word, count: max(2, Int((letters * ratio / Double(word.count)).rounded(.up)))), [])
+        return Look.typeset(String(repeating: word, count: max(2, Int((letters * ratio / Double(word.count)).rounded(.up)))), [])
     }
 
-    static func typeset(_ text: String, _ terms: [(term: String, meaning: String)]) -> NSAttributedString {
-        let body = NSMutableParagraphStyle()
-        body.lineSpacing = 3
-        body.lineBreakStrategy = .standard  // never in the middle of a Korean word
-        let result = NSMutableAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor, .paragraphStyle: body,
-        ])
-        for (index, term) in terms.enumerated() {
-            let small = NSMutableParagraphStyle()
-            small.lineSpacing = 2
-            small.lineBreakStrategy = .standard
-            small.paragraphSpacingBefore = index == 0 ? 8 : 2
-            result.append(NSAttributedString(string: "\n" + term.term, attributes: [
-                .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: small,
-            ]))
-            result.append(NSAttributedString(string: "  " + term.meaning, attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: small,
-            ]))
-        }
-        return result
-    }
-
-    func dismiss() {
-        guard current != nil else { return }
+    /// `isInserted`: the translation has taken the place of the original.
+    func dismiss(isInserted: Bool = false) {
+        guard let highlight = current else { return }
         current = nil
         InputController.translator.cancel()
-        InputController.panel.hide(for: .highlight)
-        keys.map(NSEvent.removeMonitor)
-        keys = nil
+        if isInserted {
+            InputController.panel.land(for: .highlight, on: highlight.place, original: highlight.text)
+        } else {
+            InputController.panel.hide(for: .highlight)
+        }
     }
 
     // MARK: - Keys
 
-    /// A key that was not meant for Baro. In a text field, the keys come through the input method instead. The translation
-    /// stays while the page scrolls below it.
-    func sawKey(_ event: NSEvent) {
-        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "c" { InputController.panel.copyAfterApp() }
-        let scrolls = [kVK_Space, kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow, kVK_PageUp, kVK_PageDown, kVK_Home, kVK_End]
-        guard InputController.active == nil, !event.modifierFlags.contains(.command), !scrolls.contains(Int(event.keyCode)) else { return }
-        dismiss()
+    /// macOS only tells about them once it allows Baro to read text in other apps, which can happen at any time.
+    private func watchKeys() {
+        guard keys == nil, Selection.isAllowed else { return }
+        keys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] in self?.sawKey($0) }
     }
 
-    /// Nil when the key is not for the highlighted text.
+    private static let movers = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_PageUp, kVK_PageDown, kVK_Home, kVK_End]
+
+    /// Any key in another app. The translation stays while the page scrolls below it, and most others end it.
+    func sawKey(_ event: NSEvent) {
+        noticed(event)
+        let key = Int(event.keyCode), isCommand = event.modifierFlags.contains(.command)
+        if isCommand, key == kVK_ANSI_C { InputController.panel.copyAfterApp() }
+        guard let text = current?.text, !isCommand, key != kVK_Space, !Self.movers.contains(key) else { return }
+        guard InputController.active != nil else { return dismiss() }
+        // Is it for the field, then it comes through the input method as well. An app may also keep it for a page without one.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [self] in
+            if handled < event.timestamp - 0.01, current?.text == text { dismiss() }
+        }
+    }
+
+    /// Any key, whoever it is for. ⌘A may have selected something, and so may ⇧ with a key that moves the caret. ⌃A does the same
+    /// in some apps, but in a terminal it only goes to the beginning of the line.
+    func noticed(_ event: NSEvent) {
+        typed += 1
+        let (key, flags) = (Int(event.keyCode), event.modifierFlags)
+        if flags.contains(.command), key == kVK_ANSI_C || key == kVK_ANSI_X { Selection.userCopied = Date() }
+        if flags.contains(.command), key == kVK_ANSI_A { seen = "" }
+        let isAll = key == kVK_ANSI_A && (flags.contains(.command) || flags.contains(.control) && !Self.showsCode(NSWorkspace.shared.frontmostApplication?.bundleIdentifier))
+        if isAll || flags.contains(.shift) && Self.movers.contains(key) { waitForCalm(typed) }
+    }
+
+    /// The text is looked for once the keys have been let go for a moment. ⌘A ⌘C is only a copy, and ⌘A Delete an end.
+    private func waitForCalm(_ id: Int, wasHeld: Bool = true) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (wasHeld ? 0.05 : 0.3)) { [self] in
+            guard id == typed else { return }
+            let isHeld = !Self.held().isDisjoint(with: [.command, .control, .option, .shift])
+            if isHeld || wasHeld { return waitForCalm(id, wasHeld: isHeld) }
+            guard Self.mayLook else { return }
+            search += 1
+            look(search, near: nil, attempts: [0, 0.1])
+        }
+    }
+
+    static var held: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
+
+    /// A key that is meant for the field. Nil when it is not for the highlighted text.
     func handle(_ event: NSEvent, in client: IMKTextInput) -> Bool? {
-        guard let highlight = current else { return nil }
+        handled = event.timestamp
+        guard current != nil else { return nil }
         let isShortcut = !event.modifierFlags.isDisjoint(with: [.command, .control])
         switch Int(event.keyCode) {
         case kVK_Escape:
             dismiss()
             return true
         case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab:
-            guard highlight.isReplaceable, !isShortcut, client.selectedRange().length > 0 else { break }
-            if highlight.isReady {
-                client.insertText(Passage.parts(of: highlight.translation).text, replacementRange: InputController.nowhere)
-                dismiss()
-            } else {
-                current!.wantsReplacing = true
-            }
-            return true
+            if !isShortcut, insert(in: client) { return true }
         default:
             if isShortcut { return nil }  // ⌘C still means the original
         }
         dismiss()
         return nil
+    }
+
+    /// Puts the translation in the place of the highlighted text, as soon as it is there. False when it cannot.
+    func insert(in client: IMKTextInput) -> Bool {
+        guard let highlight = current, highlight.isReplaceable, !highlight.hasFailed, client.selectedRange().length > 0 else { return false }
+        if highlight.isReady {
+            client.insertText(Passage.parts(of: highlight.translation).text, replacementRange: InputController.nowhere)
+            dismiss(isInserted: true)
+        } else {
+            current!.wantsReplacing = true
+            refresh()
+        }
+        return true
     }
 }

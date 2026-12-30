@@ -10,12 +10,13 @@ struct Spot {
     private let floor: CGFloat  // the text below the panel, or the end of the screen
 
     static let gap: CGFloat = 8  // to the line of text and its underline
-    private static let usual: CGFloat = 516
-    private static let widest: CGFloat = 606  // longer lines for long texts; about 42 Korean characters
+    private static let usual: CGFloat = 520
+    private static let widest: CGFloat = 600  // longer lines for long texts; about 42 Korean characters
     private static let narrowest: CGFloat = 380
-    private static let spare: CGFloat = 46  // for two technical terms, which come last
+    private static let spare: CGFloat = 57  // for two technical terms, which come last
 
-    /// Below the text, above it or next to it. Only when there is no room anywhere does the panel cover the text.
+    /// Below the text, above it or next to it. Only when there is no room anywhere does the panel cover the text. If nobody knows
+    /// where the text ends, above it is better, and if it may be anywhere in a window, the panel is in the middle of that.
     init(at place: Panel.Place, indent: CGFloat, on screen: NSRect, height: (_ width: CGFloat) -> CGFloat) {
         let area = screen.insetBy(dx: 8, dy: 8).integral
         let text = place.first.union(place.last).integral
@@ -25,11 +26,15 @@ struct Spot {
         var width = height(Self.usual) > 150 ? Self.widest : Self.usual
         let needed = min(height(width) + Self.spare, most)
         let left = max(area.minX, min(text.minX - indent, area.maxX - width))
+        let (fitsBelow, fitsAbove) = (needed <= below - area.minY, needed <= area.maxY - above)
 
         let (x, top, floor, limit): (CGFloat, CGFloat, CGFloat, CGFloat)
-        if needed <= below - area.minY {
+        if place.isWindow {
+            (x, top) = (max(area.minX, min(text.midX - width / 2, area.maxX - width)), min(text.midY + needed / 2, area.maxY))
+            (floor, limit) = (area.minY, most)
+        } else if fitsBelow, !(place.isGuess && fitsAbove) {
             (x, top, floor, limit) = (left, below, area.minY, most)
-        } else if needed <= area.maxY - above {
+        } else if fitsAbove {
             (x, top, floor, limit) = (left, above, above, min(area.maxY - above, most))
         } else if place.isWhole, max(right, before) >= Self.narrowest {
             let isRight = right >= min(width, before)

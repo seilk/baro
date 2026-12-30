@@ -54,10 +54,10 @@ let place = Panel.Place(first: NSRect(x: 300, y: 700, width: 500, height: 16), l
 for (name, length) in [("a sentence", 1), ("a page of 2,000 characters", 28)] {
     let whole = String(repeating: korean, count: length)
     let parts = stride(from: 12, through: whole.count, by: 12).map { String(whole.prefix($0)) }
-    let guess = Highlighter.typeset(whole, [])
+    let guess = Look.typeset(whole, [])
     let panel = InputController.panel
     measure("New words in a translation, \(name)", parts, rounds: length == 1 ? 40 : 4, before: { panel.hide(for: .highlight) }) { part in
-        panel.showTranslation(Highlighter.typeset(part, []), guess: guess, insertion: .never, copying: nil, notice: nil, at: place)
+        panel.showTranslation(Look.typeset(part, []), guess: guess, insertion: .never, copying: nil, notice: nil, at: place)
         panel.window.displayIfNeeded()
     }
     panel.hide(for: .highlight)

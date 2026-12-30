@@ -87,7 +87,9 @@ final class Field: NSObject, IMKTextInput {
     func windowLevel() -> CGWindowLevel { 0 }
     func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { false }
     func uniqueClientIdentifierString() -> String! { "test" }
-    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect { NSRect(x: 400, y: 400, width: 8, height: 16) }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect {
+        isChromium ? NSRect(x: 1.6e-314, y: 2823751, width: 1.6e-314, height: -1) : NSRect(x: 400, y: 400, width: 8, height: 16)
+    }
 }
 
 /// Answers only when told to.
