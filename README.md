@@ -4,7 +4,7 @@ Type Korean in any app. The English a native speaker would have written appears 
 
 ![Typing Korean, seeing English, pressing Return](docs/demo.gif)
 
-바로 means "right away". Baro is a keyboard for macOS (an input method), so it works in chat, mail, browser, editor and terminal without a plug-in for any of them.
+바로 means "right away". Baro is a keyboard for macOS (an input method), so it works in chat, mail, browser, editor and terminal without a plug-in for any of them. [The launch film](docs/baro.mp4) shows it in 29 seconds.
 
 ## What it does
 
@@ -93,7 +93,7 @@ make bench   # how long Baro itself takes
 build/Baro.app/Contents/MacOS/Baro translate "내일 봬요!"
 ```
 
-`make` only builds the app. The look is described in [DESIGN.md](docs/DESIGN.md).
+`make` only builds the app. The look is described in [DESIGN.md](docs/DESIGN.md). [Tools/film](Tools/film/draw.py) draws the launch film, frame by frame, from Baro's own keystrokes and translations, and makes its sound.
 
 ## Limits
 

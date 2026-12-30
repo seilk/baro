@@ -1,0 +1,95 @@
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--green:#2F8F66;--dgreen:#3A9D73;--ink:#1D1D1F;--grey:#86868B}
+html,body{width:1920px;height:1080px;overflow:hidden;background:#000}
+body{font-family:system-ui,"Apple SD Gothic Neo";-webkit-font-smoothing:antialiased;color:var(--ink);word-break:keep-all;font-synthesis:none}
+#stage,.scene{position:absolute;inset:0;overflow:hidden}
+.o{position:absolute;left:0;top:0;transform-origin:0 0;white-space:pre}
+i{display:block;background:currentColor;-webkit-mask-size:100% 100%;mask-size:100% 100%}
+.light{background:#F5F5F7}
+.black{background:#0B0B0C}
+
+/* The window, in points */
+.glass{position:absolute;left:0;top:0;transform-origin:0 0;font-size:14px}
+.glass>*{position:absolute}
+.shade,.pane{left:0;top:0;border-radius:13px}
+.shade{box-shadow:0 5px 18px rgba(0,0,0,.17),0 0 0 .5px rgba(0,0,0,.2)}
+.pane{background:rgba(246,246,248,.8);-webkit-backdrop-filter:blur(9px) saturate(1.5);backdrop-filter:blur(9px) saturate(1.5);box-shadow:inset 0 0 0 .75px rgba(255,255,255,.75),inset 0 .75px 0 rgba(255,255,255,.9)}
+.dark .shade{box-shadow:0 5px 20px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.6)}
+.dark .pane{background:rgba(43,43,45,.8);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.16),inset 0 .75px 0 rgba(255,255,255,.12)}
+.words{white-space:pre-wrap;color:rgba(0,0,0,.86);font-size:14px}
+.dark .words{color:rgba(255,255,255,.87)}
+.typing .words{left:13px;top:8px;line-height:20px;max-width:404px;width:max-content}
+.reading .words{left:16px;top:12px;line-height:23px}
+.cursor{width:2px;height:16px;border-radius:1px;background:var(--green)}
+.dark .cursor{background:#5CC299}
+.key{width:26px;height:22px;border-radius:7px;color:rgba(0,0,0,.27)}
+.key .off,.key .on{position:absolute;inset:0;border-radius:7px}
+.key .off{background:rgba(0,0,0,.07)}
+.dark .key{color:rgba(255,255,255,.26)}
+.dark .key .off{background:rgba(255,255,255,.09)}
+.key .on{background:var(--green);color:#fff}
+.dark .key .on{background:var(--dgreen)}
+.key i{position:absolute;left:5.5px;top:5px;width:15px;height:12px}
+.copy{width:26px;height:24px;border-radius:7px;color:rgba(0,0,0,.5)}
+.copy i{position:absolute;left:5px;top:4.5px;width:16px;height:15px}
+.copy i.tick{left:6px;top:5.5px;width:14px;height:13px;color:var(--green)}
+.close{width:20px;height:20px;border-radius:10px;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 1px 5px rgba(0,0,0,.2);color:rgba(0,0,0,.55)}
+.close i{position:absolute;left:5.5px;top:6px;width:9px;height:8px}
+.rule{height:.5px;background:rgba(0,0,0,.12)}
+.term{font-size:12px;line-height:20px;white-space:pre}
+.term b{font-weight:600;color:rgba(0,0,0,.86)}
+.term span{position:absolute;color:rgba(0,0,0,.5)}
+.note{font-size:11px;line-height:14px;color:rgba(0,0,0,.5);white-space:pre}
+.dark .note{color:rgba(255,255,255,.55)}
+.note i{position:absolute;left:0;top:0;width:16px;height:14px}
+.note span{position:absolute;left:22.5px;top:0}
+.sel{background:rgba(47,143,102,.28)}
+
+/* A field with text being typed */
+.typed{position:absolute;white-space:pre;font-size:14px;line-height:20px}
+.typed .t{text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-skip-ink:none}
+.typed .t.m{text-decoration-line:underline;text-decoration-color:currentColor}
+.typed .c{display:inline-block;width:1.5px;height:18px;margin:0 -1.5px 0 0;vertical-align:-4px;background:currentColor;border-radius:1px}
+
+/* Apps, in points */
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+.desk{position:absolute;inset:0;background:#E6E6EA}
+.win{position:absolute;border-radius:12px;background:#fff;overflow:hidden;font-size:13px}
+.winshade{position:absolute;border-radius:12px;box-shadow:0 0 0 .5px rgba(0,0,0,.16),0 22px 56px rgba(0,0,0,.17),0 4px 14px rgba(0,0,0,.07)}
+.win.d{background:#1C1C1E;color:#EBEBED;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.13)}
+.lights{position:absolute;left:16px;top:16px;display:flex;gap:8px}
+.lights b{width:12px;height:12px;border-radius:6px;background:#DADADE}
+.d .lights b{background:#48484B}
+.p{position:absolute;white-space:pre;line-height:18px}
+.g{color:#8E8E93}
+.b6{font-weight:600}
+.bub{position:absolute;height:32px;border-radius:16px;padding:0 13px;line-height:32px;font-size:14px;white-space:pre;background:#EDEDF0}
+.bub.me{background:#2C2C2E;color:#fff}
+.box{position:absolute;border-radius:18px;background:#fff;box-shadow:inset 0 0 0 1px #DEDEE3}
+.d .box{background:#262628;box-shadow:inset 0 0 0 1px #3A3A3D}
+.line{position:absolute;height:.5px;background:rgba(0,0,0,.1)}
+.d .line{background:rgba(255,255,255,.12)}
+.face{position:absolute;border-radius:50%;background:#D5D5DA;color:#6E6E73;text-align:center;font-weight:600}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,"Apple SD Gothic Neo"}
+.paper{position:absolute;font-family:"Times New Roman";font-size:15px;line-height:20px;color:#141416;text-align:justify;white-space:normal;word-break:normal;hyphens:auto}
+.hl{position:absolute;background:#B3D7FF}
+
+/* Words over the pictures */
+.big{font-weight:600;letter-spacing:-.035em;line-height:1.1;white-space:pre}
+.cap{position:absolute;left:352px;top:868px;font-weight:600;font-size:88px;letter-spacing:-.034em;line-height:110px;white-space:pre}
+.cap .clip{position:absolute;top:0;height:122px;width:1500px;overflow:hidden}
+.cap .clip>div{position:absolute;left:0;top:0;transform-origin:0 100%}
+.scrim{position:absolute;left:0;right:0;bottom:0;height:352px;background:linear-gradient(to top,#E6E6EA 0,#E6E6EA 62%,rgba(230,230,234,0) 100%)}
+.pointer{position:absolute;left:0;top:0;transform-origin:0 0;background-size:100% 100%}
+
+/* The menu, in points */
+.menu{position:absolute;transform-origin:0 0;width:375px;border-radius:13px;background:rgba(50,50,53,.92);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18),0 0 0 .5px rgba(0,0,0,.7),0 14px 44px rgba(0,0,0,.5);font-size:13px;color:rgba(255,255,255,.88)}
+.menu .row{position:absolute;left:5px;right:5px;height:24px;line-height:24px;white-space:pre;border-radius:7px}
+.menu .row span{position:absolute;left:19px}
+.menu .row.in span{left:32px}
+.menu .row i{position:absolute;left:4.5px;top:6.5px;width:11px;height:11px}
+.menu .row.in i{left:17.5px}
+.menu .row.off{color:rgba(255,255,255,.36)}
+.menu .sep{position:absolute;left:16px;right:16px;height:1px;background:rgba(255,255,255,.13)}
+.bar{position:absolute;left:0;top:0;height:24px;transform-origin:0 0;color:rgba(255,255,255,.92);font-size:13px}
+.bar i,.bar span,.bar div{position:absolute}

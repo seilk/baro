@@ -5,3 +5,4 @@
 *.pem
 *.keychain-db
 .env
+__pycache__/
