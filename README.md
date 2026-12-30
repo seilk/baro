@@ -85,6 +85,8 @@ A thousand typed sentences used about 1 unit of Letsur credit with Claude and 2 
 
 **Where is the text?** In a text field the app tells. Everywhere else Baro reads the highlight through the accessibility interface of macOS, or copies it and puts your clipboard back.
 
+**What about shortcuts?** Those that move, select and delete work inside the underlined Korean, and any other goes to the app after the Korean. The terminal [Ghostty](https://ghostty.org) runs its own shortcuts before a keyboard hears of them, and shows no caret in underlined text. So Baro takes the shortcuts first there, and draws a thin bar where the caret is.
+
 ## Development
 
 ```bash

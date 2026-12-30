@@ -12,6 +12,7 @@ struct EditingKey {
 
     init?(_ event: NSEvent) {
         let flags = event.modifierFlags
+        if flags.contains(.command), !flags.isDisjoint(with: [.option, .control]) { return nil }  // ⌥⌘← goes to another tab
         let chosen: Composer.Step = flags.contains(.command) ? .all : flags.contains(.option) ? .word : .character
         selects = flags.contains(.shift)
         switch (Int(event.keyCode), flags.contains(.control)) {
@@ -23,7 +24,6 @@ struct EditingKey {
         case (kVK_ForwardDelete, _): (action, step) = (.deleteRight, chosen)
         case (kVK_Home, _): (action, step) = (.left, .all)
         case (kVK_End, _): (action, step) = (.right, .all)
-        case (_, true) where flags.contains(.command): return nil  // ⌃⌘F is another matter
         case (kVK_ANSI_A, true): (action, step) = (.left, .all)
         case (kVK_ANSI_E, true): (action, step) = (.right, .all)
         case (kVK_ANSI_B, true): (action, step) = (.left, chosen)

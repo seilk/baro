@@ -18,6 +18,7 @@ Settings.store.removePersistentDomain(forName: "dev.baro.tests")
 
 InputController.mayPressKeys = { true }
 InputController.pressAgain = { Session.pressedAgain.append(Int($0.keyCode)) }
+Ghostty.makeTap = { nil }  // or the tests would take the keys that are really pressed
 
 composerTests()
 readingTests()

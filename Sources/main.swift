@@ -43,6 +43,7 @@ let server = IMKServer(
     name: Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String,
     bundleIdentifier: Bundle.main.bundleIdentifier)
 Highlighter.shared.start()
+Log.session.notice("may read other apps: \(Selection.isAllowed)")
 if !Settings.store.bool(forKey: "asked"), Settings[.everywhere], !Selection.isAllowed {
     Settings.store.set(true, forKey: "asked")
     Selection.askForPermission()

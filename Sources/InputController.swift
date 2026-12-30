@@ -32,6 +32,7 @@ final class InputController: IMKInputController {
     }
 
     private weak var field: IMKTextInput?
+    private var isInGhostty = false
     private var composer = Composer()
     private var waiting: Composer?  // Return was pressed before the English was ready
     private var replacing: NSRange?  // plain text that the next underlined text takes the place of
@@ -41,10 +42,12 @@ final class InputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         guard let client = sender as? IMKTextInput else { return }
         client.overrideKeyboard(withKeyboardNamed: "com.apple.keylayout.ABC")
-        (field, Self.active) = (client, self)
+        let app = client.bundleIdentifier()
+        (field, Self.active, isInGhostty) = (client, self, Ghostty.isApp(app))
+        Ghostty.takeKeys(isInGhostty)
         Self.farewell?.invalidate()
         Self.translator.warmUp()
-        Log.session.info("on in \(client.bundleIdentifier() ?? "?", privacy: .public)")
+        Log.session.info("on in \(app ?? "?", privacy: .public)")
         if Self.kept == nil { Self.panel.hide(for: .typing) } else { lookForKept() }
     }
 
@@ -52,6 +55,7 @@ final class InputController: IMKInputController {
         commitComposition(sender)
         guard Self.active === self else { return }
         Self.active = nil
+        Ghostty.takeKeys(false)
         Log.session.info("off, kept \(Self.kept?.text.count ?? 0)")
         Self.stopLooking()
         Self.farewell = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { _ in Self.panel.hide(for: .typing) }
@@ -102,6 +106,18 @@ final class InputController: IMKInputController {
             letGo(in: client)
             return false  // the click is for the app
         }
+        defer { if isInGhostty { Ghostty.passedOn(event) } }
+        return use(event, in: client)
+    }
+
+    /// A key that the app has not seen.
+    func take(_ event: NSEvent) {
+        if let field, use(event, in: field) { return }
+        Self.pressAgain(event)
+    }
+
+    /// Returns false when the key is for the app.
+    private func use(_ event: NSEvent, in client: IMKTextInput) -> Bool {
         Highlighter.shared.noticed(event)
         let modifiers = event.modifierFlags.intersection([.command, .control, .option])
         let editing = EditingKey(event)
@@ -287,6 +303,7 @@ final class InputController: IMKInputController {
             text.addAttributes(mark(forStyle: index == 1 ? kTSMHiliteSelectedConvertedText : kTSMHiliteConvertedText, at: range) as? [NSAttributedString.Key: Any] ?? [:], range: range)
             text.addAttribute(.markedClauseSegment, value: start == end ? 0 : index, range: range)
         }
+        if isInGhostty { Ghostty.mark(start..<end, in: text) }
         client.setMarkedText(
             text, selectionRange: NSRange(location: start, length: end - start), replacementRange: replacing ?? Self.nowhere)
         replacing = nil

@@ -5,8 +5,8 @@ private let left = (kVK_LeftArrow, "\u{F702}"), right = (kVK_RightArrow, "\u{F70
 
 private extension Session {
     /// Someone typing in a browser, or in an app of macOS's own.
-    static func new(_ text: String, chromium: Bool = false, terminal: Bool = false) -> Session {
-        let session = Session()
+    static func new(_ text: String, chromium: Bool = false, terminal: Bool = false, app: String = "test") -> Session {
+        let session = Session(app: app)
         (session.field.isChromium, session.field.isTerminal) = (chromium, terminal)
         session.type(text)
         return session
@@ -149,6 +149,38 @@ func editingTests() {
     s.wait()
     expect(s.field.marked, "안녕")
     expect(Session.pressedAgain, [])
+
+    // Ghostty would do something of its own with these keys, so it does not get them. Nor does it show the caret.
+    s = Session.new("dkssud gkgk", terminal: true, app: "com.mitchellh.ghostty")
+    expect(s.field.marked, "안녕 하하")
+    let edits: [((Int, String), NSEvent.ModifierFlags, String)] = [
+        (left, .option, "안녕 ▏하하"), (left, [.option, .shift], "▏안녕 ▕하하"), (right, .command, "안녕 하하"), (left, [], "안녕 하▏하"),
+        ((kVK_Delete, "\u{7F}"), [], "안녕 ▏하"), ((kVK_Delete, "\u{7F}"), .option, "▏하"), ((kVK_ANSI_E, "\u{5}"), .control, "하"), ((kVK_Delete, "\u{7F}"), .command, ""),
+    ]
+    for (key, flags, marked) in edits {
+        expect(s.press(key, flags), false)
+        expect(s.field.marked, marked)
+    }
+    expect(s.press((kVK_Delete, "\u{7F}")), true, "nothing underlined, so the key is Ghostty's")
+    let shortcuts: [(Int, NSEvent.ModifierFlags)] = [(kVK_ANSI_V, .command), (kVK_ANSI_C, .control), (kVK_ANSI_D, .control), (kVK_ANSI_F, .option), (kVK_ANSI_T, .command)]
+    for (key, flags) in shortcuts {
+        s = Session.new("dkssud", terminal: true, app: "com.mitchellh.ghostty")
+        expect(s.key(key, "", flags), false)
+        s.wait()
+        expect(s.field.text, "안녕")
+        expect(Session.pressedAgain, [key], "once, after the text")
+    }
+    // Screenshots, the next keyboard, the next split and the next desktop are not its business, and letters go the usual way
+    s = Session.new("dkssud", terminal: true, app: "com.mitchellh.ghostty")
+    let others: [(Int, NSEvent.ModifierFlags)] = [(kVK_ANSI_4, [.command, .shift]), (kVK_Space, .control), (left.0, [.option, .command]), (left.0, .control), (kVK_ANSI_A, []), (kVK_ANSI_A, .shift), (kVK_Return, [])]
+    for (key, flags) in others { expect(Ghostty.takes(Session.event(key, "", flags)), false, "\(key)") }
+
+    // ⌥⌘← goes to another tab
+    s = Session.new("dkssud gkgk", chromium: true)
+    s.press(left, [.option, .command])
+    s.wait()
+    expect(s.field.text, "안녕 하하")
+    expect(Session.pressedAgain, [kVK_LeftArrow])
 
     // Without the permission to press keys, the text is plain and the caret in its place for the next one
     InputController.mayPressKeys = { false }

@@ -120,7 +120,8 @@ struct Session {
     private static var last: Session?
     static var pressedAgain: [Int] = []  // key codes
 
-    init() {
+    init(app: String = "test") {
+        field.app = app
         if let last = Self.last { InputController.active?.deactivateServer(last.field) }
         InputController.translator = translator
         controller = InputController()
@@ -128,12 +129,20 @@ struct Session {
         (Self.last, Self.pressedAgain) = (self, [])
     }
 
-    /// Returns whether the app got to see the key.
-    @discardableResult
-    func key(_ code: Int, _ characters: String = "", _ flags: NSEvent.ModifierFlags = [], to other: InputController? = nil) -> Bool {
-        let event = NSEvent.keyEvent(
+    static func event(_ code: Int, _ characters: String = "", _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code))!
+    }
+
+    /// Returns whether the app got to see the key, or in Ghostty, to do something with it.
+    @discardableResult
+    func key(_ code: Int, _ characters: String = "", _ flags: NSEvent.ModifierFlags = [], to other: InputController? = nil) -> Bool {
+        let event = Self.event(code, characters, flags)
+        if Ghostty.isApp(field.app), Ghostty.takes(event) {
+            wait()
+            return false
+        }
         let wasUnderlined = !field.marked.isEmpty
         (field.isInKey, field.inserted) = (true, 0)
         let isTaken = (other ?? controller).handle(event, client: field)
