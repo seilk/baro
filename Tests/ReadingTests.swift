@@ -19,6 +19,17 @@ func readingTests() {
     expect(typed("b_b").finishedText, "ㅠ_ㅠ")
     expect(typed("wlsWk zzzz").finishedText, "진짜 ㅋㅋㅋㅋ")
 
+    // Answers of one letter
+    expect(typed("gkswks r?").finishedText, "한잔 ㄱ?")
+    expect(typed("wlrma r").finishedText, "지금 ㄱ")
+    expect(typed("d").finishedText, "ㅇ")
+    expect(typed("s").finishedText, "ㄴ")
+    expect(typed("tkdrhksrPtn r rkqt").finishedText, "상관계수 r 값")
+    expect(typed("dir 3s").finishedText, "약 3s")
+    expect(typed("dir 3 s").finishedText, "약 3 s")
+    expect(typed("Is it r?").finishedText, "Is it r?")
+    expect(typed("R?").finishedText, "R?")
+
     // Finishing a word never changes the word still being typed
     for word in ["go", "do", "gks", "PR", "dkssud"] {
         expect(typed("I want to " + word).text.hasSuffix(typed(word).text), true, word)
@@ -33,6 +44,7 @@ func readingTests() {
     expect(Shorthand.spellOut("ㅎㅎ 네"), "haha 네")
     expect(Shorthand.spellOut("안녕하세요~ 반가워요~~"), "안녕하세요, 반가워요!")
     expect(Shorthand.spellOut("3~4시쯤 PR 올릴게요"), "3~4시쯤 PR 올릴게요")
+    expect(Shorthand.spellOut("한잔 ㄱ?"), "한잔 가자?")
     expect(Shorthand.spellOut("ㅁㄴㅇㄹ"), "ㅁㄴㅇㄹ", "unknown letters are left alone")
 
     // The English ends the way the Korean ends

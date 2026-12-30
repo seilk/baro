@@ -8,6 +8,9 @@ enum Shorthand {
         "ㅋ": "lol", "ㅎ": "haha", "ㅠ": "😭", "ㅜ": "😭", "ㅡㅡ": "😑",
     ]
 
+    /// One letter alone may just as well be English, so only `Context` knows whether it is one of these.
+    private static let answers = ["ㄱ": "가자", "ㅇ": "응", "ㄴ": "아니"]
+
     /// ㅋㅋㅋㅋ counts as ㅋ, ㅊㅋㅊㅋ as ㅊㅋ.
     private static func meaning(of jamo: String) -> String? {
         if let word = words[jamo] { return word }
@@ -24,7 +27,7 @@ enum Shorthand {
         while let first = rest.first {
             let run = rest.prefix { $0.isJamo == first.isJamo }
             rest = rest.dropFirst(run.count)
-            guard first.isJamo, let word = meaning(of: String(run)) else {
+            guard first.isJamo, let word = meaning(of: String(run)) ?? answers[String(run)] else {
                 result += run
                 continue
             }

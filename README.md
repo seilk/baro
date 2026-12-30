@@ -10,16 +10,16 @@ Type Korean in any app. The English a native speaker would have written appears 
 
 **While you type.** Write Korean, English words included, without switching keyboards. When you pause, the English is there. Return inserts it, a second Return sends it. If the app takes the cursor away for a moment, or a window comes and goes, the translation stays.
 
-**When you read.** Highlight a sentence in a PDF, a web page or a message by dragging. English becomes Korean the way a colleague would put it, with a line on each hard term. Japanese, Chinese and other languages become Korean or English, as you choose. In a text field, Return replaces the original.
+**When you read.** Highlight a sentence in a PDF, a web page or a message, with the mouse or with the keyboard (⌘A, or Shift and the arrow keys). English becomes Korean the way a colleague would put it, with a line on each hard term. Japanese, Chinese and other languages become Korean or English, as you choose. In a text field, Return replaces the original.
 
 ![A sentence of a paper, and what it means in Korean](docs/reading.png)
 
-**In the window.** Drag over words to copy them, double click a word, triple click a sentence. Long translations scroll. The window stays while the page behind it scrolls, and you can drag it out of the way.
+**In the window.** Drag over words to copy them, double click a word, triple click a sentence. Long translations scroll. The window stays while the page behind it scrolls, and you can drag it out of the way. Move the mouse over it, and a button to close it appears on its corner. Clicking the green key does the same as Return.
 
 | Key | What it does |
 |---|---|
 | Return or Tab | Inserts the translation. |
-| Esc | Keeps the original. |
+| Esc | Keeps the original, and closes the window. |
 | ↑ or ↓ | Switches the last word between Korean and English letters: 해 ↔ go. Only when pressed alone. |
 | ←, →, delete | Edit the Korean. With Option by word, with Command to the end of the line, and with Shift they select, as in any other text. |
 | ⌘C, ⌘X, ⌘V, ⌘A | Work as usual. What you paste becomes part of the sentence and of its translation. |
@@ -64,6 +64,8 @@ To translate text outside of text fields, such as PDFs, macOS has to allow Baro 
 
 With Claude or Gemini, the Korean you type and the text you highlight go to Letsur. With the model on this Mac, nothing does. Baro does nothing in password fields and password managers, and it keeps no history.
 
+macOS lets Baro see the keys you press in other apps. It only looks for the ones that select, copy or close something, and it remembers none of them.
+
 ## How fast is it?
 
 | From asking to the finished sentence | Median | 90% within |
@@ -77,7 +79,7 @@ A thousand typed sentences used about 1 unit of Letsur credit with Claude and 2 
 
 ## How it works
 
-**Which language is this word?** The keys `gksrmf` are 한글, the keys `merge` are merge. A table of 27 × 27 weights scores each pair of neighbouring keys. It is 729 characters of source code, weights included, in the spirit of [the smallest hot dog classifier](https://x.com/divamgupta/status/2137780964273316250). A list of 775 English words and a few rules handle the hard cases, such as PR을 or n개. On text it had never seen, it read 99.25% of 535,957 words correctly.
+**Which language is this word?** The keys `gksrmf` are 한글, the keys `merge` are merge. A table of 27 × 27 weights scores each pair of neighbouring keys. It is 729 characters of source code, weights included, in the spirit of [the smallest hot dog classifier](https://x.com/divamgupta/status/2137780964273316250). A list of 775 English words and a few rules handle the hard cases, such as PR을, n개 or ㄱ?. On text it had never seen, it read 99.25% of 535,957 words correctly.
 
 **How does it sound native?** The instructions in [Voice.swift](Sources/Voice.swift) ask for what a native speaker would type in the same spot, and show it with examples. The model on this Mac learns from 29 examples in [Prompt.swift](Sources/Prompt.swift).
 
@@ -86,7 +88,7 @@ A thousand typed sentences used about 1 unit of Letsur credit with Claude and 2 
 ## Development
 
 ```bash
-make test    # about 3,000 checks, also with Letsur cut off
+make test    # about 3,300 checks, also with Letsur cut off
 make bench   # how long Baro itself takes
 build/Baro.app/Contents/MacOS/Baro translate "내일 봬요!"
 ```
@@ -96,6 +98,8 @@ build/Baro.app/Contents/MacOS/Baro translate "내일 봬요!"
 ## Limits
 
 - The standard 2-set (두벌식) layout only.
+- Of a very long text, only the first 5,000 characters are translated. The window says so.
+- Baro leaves program code alone, and what is selected in Google Sheets, Figma and similar drawing apps.
 - After a restart, the first translation by the model on this Mac can take around ten seconds.
 
 ## Sources and licences

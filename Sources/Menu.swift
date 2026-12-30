@@ -32,6 +32,8 @@ enum Menu {
         if let problem = Cloud.shared.problem { add("⚠︎ " + Translator.notice(problem), isPart: true) }
         menu.addItem(.separator())
         for line in ["Return or Tab inserts the translation", "Esc keeps the original", "↑ or ↓ switches the last word between 해 and go"] { add(line) }
+        menu.addItem(.separator())
+        add("Baro \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
         return menu
     }
 

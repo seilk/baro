@@ -16,7 +16,7 @@ enum Context {
             let isEnglish = isEnglish(pieces[sentence], alone[sentence]) && !(end >= pieces.count && after.contains(where: \.isHangul))
             for index in sentence where index != open {
                 guard case .word(let word) = pieces[index], word.script == nil else { continue }
-                if isFace(pieces, at: index) {
+                if isFace(pieces, at: index) || isAnswer(word, after: alone[sentence.lowerBound..<index].joined(), before: (alone + [after])[index + 1]) {
                     result[index] = String(word.hangul.map(\.text))
                 } else if isEnglish {
                     result[index] = String(word.keys.map(\.latin))
@@ -69,6 +69,13 @@ enum Context {
     private static func endsSentence(_ piece: Composer.Piece) -> Bool {
         guard case .text(let text) = piece else { return false }
         return text.contains(where: \.isNewline) || text.drop { !".?!…".contains($0) }.contains(where: \.isWhitespace)
+    }
+
+    /// ㄱ? is "shall we?", ㅇ is yes, ㄴ is no: alone, or as the last word after Korean.
+    private static func isAnswer(_ word: Composer.Word, after before: String, before next: String) -> Bool {
+        guard word.keys.count == 1, "rds".contains(word.keys[0].latin), next.first.map({ "?!~".contains($0) }) ?? true else { return false }
+        let last = before.reversed().drop(while: \.isWhitespace)
+        return before.isEmpty || (last.count < before.count && last.first?.isHangul == true)
     }
 
     /// ㅠ_ㅠ, ㅡ.ㅡ
