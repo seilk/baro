@@ -9,6 +9,7 @@ final class Field: NSObject, IMKTextInput {
     var tells = 9999  // how far from the caret the field gives its text away; browsers stop at 100
     var app = "test"
     var isChromium = false  // does not know its length, and only learns what a page does to it when a key is pressed
+    var isTerminal = false  // knows nothing at all about its text
     var known: (all: NSString, selection: NSRange)?  // what Chromium still believes
     fileprivate var isInKey = false
     fileprivate var inserted = 0  // characters
@@ -22,6 +23,12 @@ final class Field: NSObject, IMKTextInput {
         let text = NSMutableString(string: all)
         if underlined.location != NSNotFound { text.deleteCharacters(in: underlined) }
         return text as String
+    }
+
+    /// The app puts something else in the place of what is selected.
+    func paste(_ string: String) {
+        all.replaceCharacters(in: selection, with: string)
+        selection = NSRange(location: selection.location + string.utf16.count, length: 0)
     }
 
     /// The user clicks into the text, or drags over some of it. The app ends the composition first.
@@ -44,23 +51,24 @@ final class Field: NSObject, IMKTextInput {
     }
     func insertText(_ string: Any!, replacementRange: NSRange) {
         // Chromium ignores the range during a key
-        let new = put((string as? NSAttributedString)?.string ?? string as! String, isChromium && isInKey ? InputController.nowhere : replacementRange)
+        let new = put((string as? NSAttributedString)?.string ?? string as! String, isChromium && isInKey || isTerminal ? InputController.nowhere : replacementRange)
         inserted = new.length
         underlined = NSRange(location: NSNotFound, length: 0)
         selection = NSRange(location: new.location + new.length, length: 0)
     }
     func setMarkedText(_ string: Any!, selectionRange: NSRange, replacementRange: NSRange) {
-        let new = put((string as! NSAttributedString).string, replacementRange)
+        let new = put((string as? NSAttributedString)?.string ?? string as! String, isTerminal ? InputController.nowhere : replacementRange)
         underlined = new.length == 0 ? NSRange(location: NSNotFound, length: 0) : new
-        selection = NSRange(location: new.location + selectionRange.location, length: 0)
+        selection = NSRange(location: new.location + selectionRange.location, length: selectionRange.length)
     }
     func attributes(forCharacterIndex index: Int, lineHeightRectangle rect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! {
         rect.pointee = underlined.location == NSNotFound ? line : NSRect(x: 400 + 10 * CGFloat(underlined.location + index), y: 400, width: 1, height: 16)
         return [:]
     }
-    func selectedRange() -> NSRange { known?.selection ?? selection }
+    func selectedRange() -> NSRange { isTerminal ? InputController.nowhere : known?.selection ?? selection }
     func markedRange() -> NSRange { underlined }
     func string(from range: NSRange, actualRange: NSRangePointer!) -> String! {
+        if isTerminal { return nil }
         let (all, selection) = known ?? (all as NSString, selection)
         if isChromium, range.location + range.length > all.length { return nil }
         let near = NSRange(location: max(0, selection.location - tells), length: min(selection.location, tells) + selection.length + tells)
@@ -69,7 +77,7 @@ final class Field: NSObject, IMKTextInput {
         return part.length == 0 ? nil : all.substring(with: part)
     }
     func attributedSubstring(from range: NSRange) -> NSAttributedString! { var actual = NSRange(); return string(from: range, actualRange: &actual).map { NSAttributedString(string: $0) } }
-    func length() -> Int { isChromium ? 0 : all.length }
+    func length() -> Int { isChromium || isTerminal ? 0 : all.length }
     func characterIndex(for point: NSPoint, tracking: IMKLocationToOffsetMappingMode, inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { 0 }
     func validAttributesForMarkedText() -> [Any]! { [] }
     func overrideKeyboard(withKeyboardNamed name: String!) {}
@@ -108,13 +116,14 @@ struct Session {
     let controller: InputController
 
     private static var last: Session?
+    static var pressedAgain: [Int] = []  // key codes
 
     init() {
         if let last = Self.last { InputController.active?.deactivateServer(last.field) }
         InputController.translator = translator
         controller = InputController()
         controller.activateServer(field)
-        Self.last = self
+        (Self.last, Self.pressedAgain) = (self, [])
     }
 
     /// Returns whether the app got to see the key.

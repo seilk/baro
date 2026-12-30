@@ -99,35 +99,35 @@ final class InputController: IMKInputController {
             return false  // the click is for the app
         }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option])
+        let editing = EditingKey(event)
         if composer.isEmpty, waiting == nil {
             if let isDone = Highlighter.shared.handle(event, in: client) ?? handleKept(event, modifiers, in: client) { return isDone }
         }
 
         if waiting != nil {
             switch Int(event.keyCode) {
-            case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab: return true  // never send what has not been seen
+            case _ where Self.inserts(event): return true  // never send what has not been seen
             case kVK_Escape:
                 keepKorean(in: client)
                 return true
             default:
-                if composer.isEmpty, Self.edits(event) { (composer, waiting) = (waiting!, nil) }
+                if composer.isEmpty, editing != nil { (composer, waiting) = (waiting!, nil) }
             }
         }
 
         if !composer.isEmpty {
             switch Int(event.keyCode) {
-            case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab: return insertEnglish(in: client)
+            case _ where Self.inserts(event): return insertEnglish(in: client)
             case kVK_Escape:
                 keepKorean(in: client)
                 return true
-            case kVK_Delete: composer.deleteBackward(Self.step(modifiers))
-            case kVK_ForwardDelete: composer.deleteForward()
-            case kVK_LeftArrow: composer.moveLeft(Self.step(modifiers))
-            case kVK_RightArrow: composer.moveRight(Self.step(modifiers))
-            case kVK_Home: composer.moveLeft(.all)
-            case kVK_End: composer.moveRight(.all)
-            case kVK_UpArrow, kVK_DownArrow: composer.flipLastWord()
-            default: return type(event, modifiers, in: client)
+            case let key where [kVK_ANSI_C, kVK_ANSI_X].contains(key) && modifiers == .command && !composer.selection.isEmpty:
+                Panel.clipboard.clearContents()
+                Panel.clipboard.setString(composer.selectedText, forType: .string)
+                if key == kVK_ANSI_X { composer.deleteSelection() }
+            default:
+                guard let editing else { return type(event, modifiers, in: client) }
+                if !edit(editing, in: client) { return leave(with: event, from: client) }
             }
             update(client)
             return true
@@ -137,8 +137,8 @@ final class InputController: IMKInputController {
 
     private func type(_ event: NSEvent, _ modifiers: NSEvent.ModifierFlags, in client: IMKTextInput) -> Bool {
         guard modifiers.isEmpty, let characters = Self.text(of: event) else {
-            letGo(in: client)
-            if !modifiers.isDisjoint(with: [.command, .control]) { Self.kept?.maybeSent = true }
+            if !composer.isEmpty || waiting != nil { return leave(with: event, from: client) }
+            Self.kept?.expect(event)
             return false
         }
         let letter = Character(characters.lowercased())
@@ -155,6 +155,15 @@ final class InputController: IMKInputController {
         return true
     }
 
+    /// Return and Tab. ⌃Tab goes to the next tab.
+    private static func inserts(_ event: NSEvent) -> Bool {
+        switch Int(event.keyCode) {
+        case kVK_Return, kVK_ANSI_KeypadEnter: true
+        case kVK_Tab: !event.modifierFlags.contains(.control)
+        default: false
+        }
+    }
+
     /// What the key types, if it types anything.
     private static func text(of event: NSEvent) -> String? {
         guard let characters = event.characters, let first = characters.unicodeScalars.first,
@@ -168,13 +177,74 @@ final class InputController: IMKInputController {
         characters.allSatisfy { "0123456789\"'([".contains($0) }
     }
 
-    private static func step(_ modifiers: NSEvent.ModifierFlags) -> Composer.Step {
-        modifiers.contains(.command) ? .all : modifiers.contains(.option) ? .word : .character
+    // MARK: - Moving and selecting
+
+    /// False when the key is for the app, because there is nothing left to do for it within the underlined text.
+    private func edit(_ key: EditingKey, in client: IMKTextInput) -> Bool {
+        switch key.action {
+        case .left, .right:
+            // An app that knows its text does it better itself, and then its menu knows what is selected
+            if waiting == nil, client.length() > 0 { return false }
+            if composer.move(key.action == .left ? .left : .right, by: key.step, selecting: key.selects) { return true }
+            return key.selects && key.step != .all && !composer.selection.isEmpty
+        case .up, .down:
+            guard key.step == .character, !key.selects else { return false }
+            return composer.unselect(toward: key.action == .up ? .left : .right) || composer.flipLastWord()
+        case .deleteLeft: return composer.deleteBackward(key.step)
+        case .deleteRight: return composer.deleteForward(key.step)
+        }
     }
 
-    private static func edits(_ event: NSEvent) -> Bool {
-        [kVK_Delete, kVK_ForwardDelete, kVK_LeftArrow, kVK_RightArrow, kVK_Home, kVK_End, kVK_UpArrow, kVK_DownArrow]
-            .contains(Int(event.keyCode))
+    /// The key is for the app. By then the text is plain, and the caret where it was, or where the selection was begun.
+    private func leave(with event: NSEvent, from client: IMKTextInput) -> Bool {
+        let start = start(in: client)
+        if event.modifierFlags.contains(.command), Int(event.keyCode) == kVK_ANSI_V { composer.deleteSelection() }  // it is pasted over
+        let before = waiting?.finishedText.utf16.count ?? 0
+        let (caret, end) = (before + composer.finishedAnchor, before + composer.finishedText.utf16.count)
+        // Without its help the app would go left from the end of the text
+        if caret < end, start == nil || start == 0 && caret == 0, [.left, .deleteLeft].contains(EditingKey(event)?.action) { return true }
+        let go = { [self] in
+            letGo(in: client)
+            Self.kept?.expect(event)
+            if caret < end, let start { Self.putCaret(at: start + caret, in: client) }
+        }
+        guard client.length() == 0, caret < end || Self.mayPressKeys() else {
+            go()
+            return false
+        }
+        // Browsers say that their text has no length. They drop most keys that end a composition, and do not care where
+        // text is meant to go until the key is over. So it all happens a moment later, and then the key comes once more.
+        DispatchQueue.main.async {
+            go()
+            if Self.mayPressKeys() { Self.pressAgain(event) }
+        }
+        return true
+    }
+
+    /// Where the underlined text begins. Nil in a terminal, which does not know. (Chromium is wrong about the place of
+    /// `markedRange` when plain text has been underlined again.)
+    private func start(in client: IMKTextInput) -> Int? {
+        let (underlined, selection) = (client.markedRange(), client.selectedRange())
+        guard underlined.length == shownText.utf16.count, selection.location != NSNotFound, selection.length == composer.selection.count else { return nil }
+        let start = selection.location - (waiting?.finishedText.utf16.count ?? 0) - composer.selection.lowerBound
+        return start < 0 ? nil : start
+    }
+
+    /// An input method cannot move the caret, but it stays where underlined text has been taken back.
+    private static func putCaret(at location: Int, in client: IMKTextInput) {
+        client.setMarkedText(" ", selectionRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: location, length: 0))
+        client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: nowhere)
+    }
+
+    /// The same permission as for reading text in other apps.
+    static var mayPressKeys: () -> Bool = { CGPreflightPostEventAccess() }
+
+    static var pressAgain: (NSEvent) -> Void = { event in
+        for isDown in [true, false] {
+            let key = CGEvent(keyboardEventSource: nil, virtualKey: event.keyCode, keyDown: isDown)
+            key?.flags = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue))
+            key?.post(tap: .cgSessionEventTap)
+        }
     }
 
     // MARK: - Text field
@@ -182,13 +252,16 @@ final class InputController: IMKInputController {
     private var shownText: String { (waiting?.finishedText ?? "") + composer.text }
 
     private func update(_ client: IMKTextInput) {
-        let text = shownText
-        let range = NSRange(location: 0, length: text.utf16.count)
-        let style = mark(forStyle: kTSMHiliteConvertedText, at: range) as? [NSAttributedString.Key: Any]
-        let caret = (waiting?.finishedText ?? "").utf16.count + composer.caret
+        let text = NSMutableAttributedString(string: shownText)
+        let start = (waiting?.finishedText ?? "").utf16.count + composer.selection.lowerBound, end = start + composer.selection.count
+        // The app gets to know about a selection only if it is a clause of its own
+        for (index, clause) in [0..<start, start..<end, end..<text.length].enumerated() where !clause.isEmpty {
+            let range = NSRange(clause)
+            text.addAttributes(mark(forStyle: index == 1 ? kTSMHiliteSelectedConvertedText : kTSMHiliteConvertedText, at: range) as? [NSAttributedString.Key: Any] ?? [:], range: range)
+            text.addAttribute(.markedClauseSegment, value: start == end ? 0 : index, range: range)
+        }
         client.setMarkedText(
-            NSAttributedString(string: text, attributes: style),
-            selectionRange: NSRange(location: caret, length: 0), replacementRange: replacing ?? Self.nowhere)
+            text, selectionRange: NSRange(location: start, length: end - start), replacementRange: replacing ?? Self.nowhere)
         replacing = nil
         translate(client)
     }
@@ -231,6 +304,7 @@ final class InputController: IMKInputController {
     private func letGo(in client: IMKTextInput) {
         guard waiting != nil || !composer.isEmpty else { return }
         let text = (waiting?.finishedText ?? "") + composer.finishedText
+        let start = start(in: client)
         let typed = waiting == nil ? composer : Composer(before: text, after: "")
         let wantsEnglish = waiting != nil && composer.isEmpty
         (waiting, composer) = (nil, Composer())
@@ -239,7 +313,7 @@ final class InputController: IMKInputController {
         Log.session.info("let go of \(text.count) characters")
         Self.kept = Kept(
             text: text, composer: wantsEnglish ? Composer(before: text, after: "") : typed, place: Self.draft.place,
-            app: client.bundleIdentifier(), wantsEnglish: wantsEnglish)
+            app: client.bundleIdentifier(), start: start, wantsEnglish: wantsEnglish)
         if -Self.lastClick.date.timeIntervalSinceNow < 1, !Self.kept!.covers(Self.lastClick.point) { Self.kept!.maybeSent = true }
         Self.follow(text.trimmingCharacters(in: .whitespaces), isUrgent: true)
         if Self.active === self { lookForKept() }
@@ -258,13 +332,27 @@ final class InputController: IMKInputController {
         Self.search = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
             guard let self, Self.active === self, let client = field else { return }
             if Self.kept?.isLost(in: client) == true { return Self.forget() }
-            if let range = Self.kept?.range(in: client) {
-                if Self.panel.owner != .typing || Self.kept?.wantsEnglish == true { showKept(at: range, in: client) }
+            let old = Self.kept?.text
+            if let range = Self.findKept(in: client) {
+                if Self.panel.owner != .typing || Self.kept?.wantsEnglish == true || Self.kept?.text != old { showKept(at: range, in: client) }
                 lookForKept(after: [0.5])  // a message that was sent with the mouse is gone a moment later
             } else {
                 lookForKept(after: waits.dropFirst())
             }
         }
+    }
+
+    /// Where the kept text is. The app may have changed some of it.
+    private static func findKept(in client: IMKTextInput) -> NSRange? {
+        if let changed = kept?.range(in: client) == nil ? kept?.changed(in: client) : nil {
+            Log.session.info("the app changed the kept text")
+            kept = changed
+            follow(changed.text.trimmingCharacters(in: .whitespaces), isUrgent: true)
+        }
+        guard let range = kept?.range(in: client) else { return nil }
+        kept?.start = range.location
+        kept?.length = client.length()
+        return range
     }
 
     static func stopLooking() {
@@ -283,24 +371,24 @@ final class InputController: IMKInputController {
 
     /// Nil when the key has nothing to do with the kept text, or when it goes on as a composition.
     private func handleKept(_ event: NSEvent, _ modifiers: NSEvent.ModifierFlags, in client: IMKTextInput) -> Bool? {
-        guard Self.kept != nil, Settings[.typing], let range = Self.kept?.range(in: client) else { return nil }
+        guard Self.kept != nil, Settings[.typing], let range = Self.findKept(in: client) else { return nil }
         switch Int(event.keyCode) {
         case kVK_Escape:
             let wasShown = Self.panel.owner == .typing
             Self.forget()
             return wasShown ? true : nil
-        case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab:
+        case _ where Self.inserts(event):
             // Chromium gives the key to the page as well, which would send the Korean, unless something is underlined. So the
             // Korean is underlined again, and the English takes its place once the key is dealt with.
             takeBack(range, in: client)
             update(client)
             DispatchQueue.main.async { [self] in if !composer.isEmpty { _ = insertEnglish(in: client) } }
             return true
-        case kVK_Delete where client.selectedRange().location > range.location, kVK_ForwardDelete:
+        case kVK_Delete where NSMaxRange(client.selectedRange()) > range.location, kVK_ForwardDelete:
             break
         default:
             guard modifiers.isEmpty, Self.text(of: event) != nil else {
-                if !modifiers.isDisjoint(with: [.command, .control]) { Self.kept!.maybeSent = true }
+                Self.kept!.expect(event)
                 lookForKept()  // the caret may move away
                 return nil
             }
@@ -311,7 +399,8 @@ final class InputController: IMKInputController {
 
     /// Typing goes on where it stopped, underlined again.
     private func takeBack(_ range: NSRange, in client: IMKTextInput) {
-        composer = Self.kept!.composer(caret: client.selectedRange().location - range.location)
+        let selection = client.selectedRange()
+        composer = Self.kept!.composer(caret: selection.location - range.location, selected: selection.length)
         replacing = range
         Self.kept = nil
         Self.stopLooking()

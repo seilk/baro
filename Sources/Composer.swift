@@ -16,6 +16,8 @@ struct Key: Equatable {
 struct Composer {
     enum Step { case character, word, all }
 
+    enum Direction { case left, right }
+
     enum Script { case hangul, latin }
 
     struct Word {
@@ -49,13 +51,14 @@ struct Composer {
 
     private var before: [Piece] = []
     private var after = ""  // right of the caret
+    private var selected = 0  // characters from the caret to the other end of the selection, negative to the left
 
     init() {}
 
-    /// Takes up text that was typed before.
-    init(before: String, after: String) {
+    /// Takes up text that was typed before. `selected` characters after the caret are selected.
+    init(before: String, after: String, selected: Int = 0) {
         settle(before)
-        self.after = after
+        (self.after, self.selected) = (after, selected)
     }
 
     var isEmpty: Bool { before.isEmpty && after.isEmpty }
@@ -72,6 +75,21 @@ struct Composer {
     /// Where it is in `finishedText`.
     var finishedCaret: Int { beforeCaret(isOpen: false).utf16.count }
 
+    /// What is selected in `text`, in UTF-16 units. Empty, at the caret, when nothing is.
+    var selection: Range<Int> {
+        let caret = caret
+        return selected < 0 ? caret - selectedText.utf16.count..<caret : caret..<caret + selectedText.utf16.count
+    }
+
+    var selectedText: String {
+        String(selected < 0 ? beforeCaret(isOpen: true).suffix(-selected) : after.prefix(selected))
+    }
+
+    /// Where the selection was begun, in `finishedText`. The caret is at its other end.
+    var finishedAnchor: Int {
+        finishedCaret + (selected < 0 ? -selectedText.utf16.count : selectedText.utf16.count)
+    }
+
     private func beforeCaret(isOpen: Bool) -> String {
         Context.read(before, after: after, isOpen: isOpen).joined()
     }
@@ -79,6 +97,7 @@ struct Composer {
     // MARK: - Typing
 
     mutating func press(_ key: Key) {
+        deleteSelection()
         var word = Word()
         if case .word(let last)? = before.last {
             word = last
@@ -91,6 +110,7 @@ struct Composer {
 
     /// Adds a space, digit or punctuation mark, which ends the current word.
     mutating func add(_ string: String) {
+        deleteSelection()
         switch before.last {
         case .text(let text)?:
             before[before.count - 1] = .text(text + string)
@@ -103,25 +123,30 @@ struct Composer {
         }
     }
 
+    // MARK: - Editing
+    // Each of these returns false when there is nothing for it to do.
+
     /// Reads the last word the other way: 햣 <-> git.
-    mutating func flipLastWord() {
+    @discardableResult
+    mutating func flipLastWord() -> Bool {
         guard let index = before.lastIndex(where: { if case .word = $0 { true } else { false } }),
             case .word(var word) = before[index]
-        else { return }
+        else { return false }
         let shown = Context.read(before, after: after, isOpen: true)[index]
         word.script = shown == String(word.hangul.map(\.text)) ? .latin : .hangul
         before[index] = .word(word)
+        return true
     }
-
-    // MARK: - Editing
 
     /// A character step is like the built-in Korean keyboard: one jamo of the syllable being composed, or else a
     /// whole character.
-    mutating func deleteBackward(_ step: Step = .character) {
+    @discardableResult
+    mutating func deleteBackward(_ step: Step = .character) -> Bool {
+        if deleteSelection() { return true }
         guard step == .character else {
             let text = beforeCaret(isOpen: false)
             settle(String(text.dropLast(Self.length(of: step, in: text.reversed()))))
-            return
+            return !text.isEmpty
         }
         switch before.popLast() {
         case .text(let string)?:
@@ -131,25 +156,61 @@ struct Composer {
             word.start = min(word.start, word.keys.count)
             if !word.keys.isEmpty { before.append(.word(word)) }
         case nil:
-            break
+            return false
         }
+        return true
     }
 
-    mutating func deleteForward() {
-        after = String(after.dropFirst())
+    @discardableResult
+    mutating func deleteForward(_ step: Step = .character) -> Bool {
+        if deleteSelection() { return true }
+        guard !after.isEmpty else { return false }
+        after = String(after.dropFirst(Self.length(of: step, in: after)))
+        return true
     }
 
-    mutating func moveLeft(_ step: Step = .character) {
+    @discardableResult
+    mutating func deleteSelection() -> Bool {
+        guard selected != 0 else { return false }
+        if selected < 0 { settle(String(beforeCaret(isOpen: false).dropLast(-selected))) } else { after = String(after.dropFirst(selected)) }
+        selected = 0
+        return true
+    }
+
+    /// Selecting is like everywhere on a Mac: a step by word stops where the selection was begun, and a step to the very
+    /// end only ever adds to it.
+    @discardableResult
+    mutating func move(_ direction: Direction, by step: Step = .character, selecting: Bool = false) -> Bool {
+        let isUnselected = !selecting && unselect(toward: direction)
+        if isUnselected, step == .character { return true }
+        var count = direction == .left ? Self.length(of: step, in: beforeCaret(isOpen: false).reversed()) : Self.length(of: step, in: after)
+        let begun = direction == .left ? -selected : selected  // how far ahead that is
+        if begun > 0, step == .word { count = min(count, begun) }
+        if begun > 0, step == .all { selected = 0 }
+        guard count > 0 else { return isUnselected }
+        moveCaret(by: direction == .left ? -count : count)
+        if selecting { selected += direction == .left ? count : -count }
+        return true
+    }
+
+    /// Leaves the caret at one end of what was selected.
+    @discardableResult
+    mutating func unselect(toward direction: Direction) -> Bool {
+        guard selected != 0 else { return false }
+        if (selected < 0) == (direction == .left) { moveCaret(by: selected) }
+        selected = 0
+        return true
+    }
+
+    private mutating func moveCaret(by count: Int) {
         let text = beforeCaret(isOpen: false)
-        let count = Self.length(of: step, in: text.reversed())
-        settle(String(text.dropLast(count)))
-        after = text.suffix(count) + after
-    }
-
-    mutating func moveRight(_ step: Step = .character) {
-        let count = Self.length(of: step, in: after)
-        settle(beforeCaret(isOpen: false) + after.prefix(count))
-        after = String(after.dropFirst(count))
+        if count < 0 {
+            settle(String(text.dropLast(-count)))
+            after = text.suffix(-count) + after
+        } else {
+            settle(text + after.prefix(count))
+            after = String(after.dropFirst(count))
+        }
     }
 
     /// Words the caret has passed keep the reading they had.
@@ -162,8 +223,12 @@ struct Composer {
         case .character: return min(1, text.count)
         case .all: return text.count
         case .word:
-            let gap = text.prefix(while: \.isWhitespace).count
-            return gap + text.dropFirst(gap).prefix { !$0.isWhitespace }.count
+            let gap = text.prefix { !isInWord($0) }.count
+            return gap + text.dropFirst(gap).prefix(while: isInWord).count
         }
+    }
+
+    private static func isInWord(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || "_'’".contains(character)
     }
 }

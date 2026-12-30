@@ -208,7 +208,9 @@ func keptTests() {
     s.field.isChromium = true
     s.type("dkssud?")
     s.translator.reply(.done("Hi?"))
-    expect(s.key(1, "s", .command), true)
+    s.key(1, "s", .command)
+    s.wait()
+    expect(Session.pressedAgain, [1])
     s.field.clear()
     s.wait(0.1)
     expect(InputController.panel.owner, nil)

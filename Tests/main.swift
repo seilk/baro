@@ -15,10 +15,14 @@ Panel.clipboard = NSPasteboard(name: .init("dev.baro.tests"))
 Settings.store = UserDefaults(suiteName: "dev.baro.tests")!
 Settings.store.removePersistentDomain(forName: "dev.baro.tests")
 
+InputController.mayPressKeys = { true }
+InputController.pressAgain = { Session.pressedAgain.append(Int($0.keyCode)) }
+
 composerTests()
 readingTests()
 sentencesTests()
 controllerTests()
+editingTests()
 keptTests()
 highlightTests()
 panelTests()

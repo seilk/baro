@@ -6,8 +6,8 @@ func typed(_ input: String, into start: Composer = Composer()) -> Composer {
         switch character {
         case "<": composer.deleteBackward()
         case "^": composer.flipLastWord()
-        case "{": composer.moveLeft()
-        case "}": composer.moveRight()
+        case "{": composer.move(.left)
+        case "}": composer.move(.right)
         case "a"..."z", "A"..."Z":
             composer.press(Key(letter: Character(character.lowercased()), shift: character.isUppercase))
         default: composer.add(String(character))
@@ -59,22 +59,56 @@ func composerTests() {
     expect(typed("PRdmf {{{").caret, 1)
 
     var composer = typed("dkssud gktpdy gg")
-    composer.moveLeft(.word)
+    composer.move(.left, by: .word)
     expect(composer.caret, 7)
-    composer.moveLeft(.word)
+    composer.move(.left, by: .word)
     expect(composer.caret, 3)
     composer.deleteForward()
     expect(composer.text, "안녕 세요 ㅎㅎ")
-    composer.moveRight(.word)
+    composer.move(.right, by: .word)
     expect(composer.caret, 5)
     composer.deleteBackward(.word)
     expect(composer.text, "안녕  ㅎㅎ")
-    composer.moveRight(.all)
+    composer.move(.right, by: .all)
     expect(composer.caret, 6)
     composer.deleteBackward(.word)
     expect(composer.text, "안녕  ")
     composer.deleteBackward(.all)
     expect(composer.isEmpty, true)
+
+    // Selecting, by word and all the way
+    composer = typed("dkssud, gktpdy. gg")
+    composer.move(.left, by: .word, selecting: true)
+    expect(composer.selectedText, "ㅎㅎ")
+    composer.move(.left, by: .word, selecting: true)
+    expect(composer.selectedText, "하세요. ㅎㅎ")
+    expect(composer.selection, 4..<11)
+    expect(composer.finishedAnchor, 11)
+    composer.move(.right, by: .word, selecting: true)
+    expect(composer.selectedText, ". ㅎㅎ", "a step back takes it from the other end")
+    composer.move(.left, by: .all, selecting: true)
+    expect(composer.selectedText, "안녕, 하세요. ㅎㅎ")
+    expect(composer.move(.left, by: .all, selecting: true), false)
+    composer.move(.right)
+    expect(composer.caret, 11, "without Shift the caret goes to the end of the selection")
+    expect(composer.selection.isEmpty, true)
+    expect(composer.move(.right), false)
+
+    // What was selected is replaced by what is typed, or deleted
+    composer = typed("dkssud gktpdy")
+    composer.move(.left, by: .word, selecting: true)
+    expect(typed("gk", into: composer).text, "안녕 하")
+    expect(typed("!", into: composer).text, "안녕 !")
+    expect(typed("<", into: composer).text, "안녕 ")
+    composer.deleteForward(.word)
+    expect(composer.text, "안녕 ")
+    composer = typed("dkssud gktpdy{{{{{{")
+    composer.move(.right, by: .word, selecting: true)
+    expect(composer.selection, 0..<2)
+    expect(composer.finishedAnchor, 0)
+    expect(typed("gk", into: composer).text, "하 하세요")
+    composer.move(.left, by: .word, selecting: true)
+    expect(composer.selection.isEmpty, true, "back where it was begun")
 
     // Every state survives any order of keys
     var random = SystemRandomNumberGenerator()
@@ -83,6 +117,12 @@ func composerTests() {
     for _ in 0..<20_000 {
         var composer = typed(String((0..<12).map { _ in keys.randomElement(using: &random)! }))
         if composer.caret > composer.text.utf16.count { broken += 1 }
+        for _ in 0..<6 {
+            let before = composer.finishedText
+            composer.move(Bool.random() ? .left : .right, by: [.character, .word, .all].randomElement()!, selecting: Bool.random())
+            let (range, length) = (composer.selection, composer.text.utf16.count)
+            if range.lowerBound < 0 || range.upperBound > length || composer.finishedText != before || range.count != composer.selectedText.utf16.count { broken += 1 }
+        }
         for _ in 0..<40 { composer.deleteForward(); composer.deleteBackward() }
         if !composer.isEmpty { broken += 1 }
     }

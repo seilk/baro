@@ -20,8 +20,9 @@ Type Korean in any app. The English a native speaker would have written appears 
 |---|---|
 | Return or Tab | Inserts the translation. |
 | Esc | Keeps the original. |
-| ↑ or ↓ | Switches the last word between Korean and English letters: 해 ↔ go. |
-| ←, →, delete | Edit the Korean. Option and Command move by word and by line, as usual. |
+| ↑ or ↓ | Switches the last word between Korean and English letters: 해 ↔ go. Only when pressed alone. |
+| ←, →, delete | Edit the Korean. With Option by word, with Command to the end of the line, and with Shift they select, as in any other text. |
+| ⌘C, ⌘X, ⌘V, ⌘A | Work as usual. What you paste becomes part of the sentence and of its translation. |
 
 Everything can be switched on and off in Baro's input menu, at the right of the menu bar.
 
