@@ -30,7 +30,7 @@ Everything can be switched on and off in Baro's input menu, at the right of the 
 
 | | Quality | Needs |
 |---|---|---|
-| Claude Opus 5.6 | the most natural | a [Letsur](https://github.com/seilk/letsur-platform-docs) key |
+| Claude Opus 5.6 | the most natural | a [Letsur](https://platform.letsur.ai) key |
 | Gemini Helium | a little quicker | a Letsur key |
 | Hy-MT3 7B on this Mac | less natural, private | 5 GB of memory while it works |
 
@@ -47,6 +47,8 @@ If Letsur cannot be reached, refuses the key or has no credit left, the model on
 You need a Mac with Apple silicon, macOS 14 or later, and Apple's Command Line Tools (`xcode-select --install`).
 
 ```bash
+git clone https://github.com/seilk/baro.git
+cd baro
 make install
 ```
 
@@ -106,6 +108,7 @@ build/Baro.app/Contents/MacOS/Baro translate "내일 봬요!"
 
 ## Sources and licences
 
-- Hy-MT3 by Tencent: Apache 2.0
-- llama.cpp: MIT
-- The weights were trained on [FrequencyWords](https://github.com/hermitdave/FrequencyWords) by Hermit Dave (CC BY-SA 4.0) and on Stack Overflow tag names (CC BY-SA 4.0)
+- [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) by Tencent: Apache 2.0
+- [llama.cpp](https://github.com/ggml-org/llama.cpp): MIT
+- The weights and the English word list in [Reader.swift](Sources/Reader.swift) were made from [FrequencyWords](https://github.com/hermitdave/FrequencyWords) by Hermit Dave and from the tag names of Stack Overflow. Both are under CC BY-SA 4.0, and so are the weights and the list.
+- The symbols and mouse pointers in the launch film belong to Apple.
