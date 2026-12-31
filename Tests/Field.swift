@@ -12,6 +12,7 @@ final class Field: NSObject, IMKTextInput {
     var isTerminal = false  // knows nothing at all about its text
     var known: (all: NSString, selection: NSRange)?  // what Chromium still believes
     fileprivate var isInKey = false
+    fileprivate var losesText = false  // Ghostty during a Tab
     fileprivate var inserted = 0  // characters
     var line: NSRect { NSRect(x: 400 + 10 * CGFloat(selectedRange().location), y: 400, width: 1, height: 16) }  // the caret on the screen
 
@@ -51,7 +52,8 @@ final class Field: NSObject, IMKTextInput {
     }
     func insertText(_ string: Any!, replacementRange: NSRange) {
         // Chromium ignores the range during a key
-        let new = put((string as? NSAttributedString)?.string ?? string as! String, isChromium && isInKey || isTerminal ? InputController.nowhere : replacementRange)
+        let string = losesText ? "" : (string as? NSAttributedString)?.string ?? string as! String
+        let new = put(string, isChromium && isInKey || isTerminal ? InputController.nowhere : replacementRange)
         inserted = new.length
         underlined = NSRange(location: NSNotFound, length: 0)
         selection = NSRange(location: new.location + new.length, length: 0)
@@ -144,12 +146,13 @@ struct Session {
             return false
         }
         let wasUnderlined = !field.marked.isEmpty
-        (field.isInKey, field.inserted) = (true, 0)
+        (field.isInKey, field.inserted, field.losesText) = (true, 0, Ghostty.isApp(field.app) && [kVK_Tab, kVK_ANSI_KeypadEnter].contains(code))
         let isTaken = (other ?? controller).handle(event, client: field)
-        field.isInKey = false
+        (field.isInKey, field.losesText) = (false, false)
         // Chromium lets a page see the key all the same if it neither found nor left anything underlined
         let isLeaked = field.isChromium && !wasUnderlined && field.marked.isEmpty && field.inserted < 2
-        return !isTaken || isLeaked
+        let isDropped = Ghostty.isApp(field.app) && wasUnderlined && field.inserted > 0  // it only sends the text
+        return !isTaken && !isDropped || isLeaked
     }
 
     func type(_ text: String) {

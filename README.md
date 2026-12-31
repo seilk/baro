@@ -92,7 +92,7 @@ A thousand typed sentences used about 1 unit of Letsur credit with Claude and 2 
 ## Development
 
 ```bash
-make test    # about 3,400 checks, also with Letsur cut off
+make test    # about 3,500 checks, also with Letsur cut off
 make bench   # how long Baro itself takes
 build/Baro.app/Contents/MacOS/Baro translate "내일 봬요!"
 ```

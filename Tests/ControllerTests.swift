@@ -172,9 +172,11 @@ func markupTests() {
     var s = Session(app: "com.mitchellh.ghostty")
     s.field.isTerminal = true
     expect(s.key(kVK_ANSI_4, "$"), true)
-    expect(s.key(kVK_ANSI_Backslash, "\\"), false)
-    expect(s.key(kVK_Return), true)
+    s.type("\\")
+    s.key(kVK_Return)
+    s.wait()
     expect(s.field.text, "\\", "a line that goes on")
+    expect(Session.pressedAgain, [kVK_Return])
     s.type("`main`dp dhffuwnj.")
     s.wait()
     expect(s.translator.asked.last, "`main`에 올려줘.")

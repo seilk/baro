@@ -170,6 +170,21 @@ func editingTests() {
         expect(s.field.text, "안녕")
         expect(Session.pressedAgain, [key], "once, after the text")
     }
+    // It sends a key or the text that the key ends, never both. A line without Korean needs both, and Korean only the English.
+    for key in [kVK_Return, kVK_Tab, kVK_ANSI_KeypadEnter] {
+        s = Session.new("ls -al", terminal: true, app: "com.mitchellh.ghostty")
+        s.key(key)
+        s.wait()
+        expect(s.field.text, "ls -al")
+        expect(Session.pressedAgain, [key])
+        s = Session.new("dkssud?", terminal: true, app: "com.mitchellh.ghostty")
+        s.wait()
+        s.translator.reply(.done("Hi?"))
+        s.key(key)
+        s.wait()
+        expect(s.field.text, "Hi?")
+        expect(Session.pressedAgain, [])
+    }
     // Screenshots, the next keyboard, the next split and the next desktop are not its business, and letters go the usual way
     s = Session.new("dkssud", terminal: true, app: "com.mitchellh.ghostty")
     let others: [(Int, NSEvent.ModifierFlags)] = [(kVK_ANSI_4, [.command, .shift]), (kVK_Space, .control), (left.0, [.option, .command]), (left.0, .control), (kVK_ANSI_A, []), (kVK_ANSI_A, .shift), (kVK_Return, [])]

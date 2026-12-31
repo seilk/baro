@@ -139,7 +139,16 @@ final class InputController: IMKInputController {
 
         if !composer.isEmpty {
             switch Int(event.keyCode) {
-            case _ where Self.inserts(event): return insertEnglish(in: client)
+            case let key where Self.inserts(event):
+                guard isInGhostty else { return insertEnglish(in: client) }
+                // Ghostty sends a key or the text that it ends, never both: of Return the text, of Tab the key
+                let isDone = key == kVK_Return ? insertEnglish(in: client) : nil
+                if isDone != true {
+                    DispatchQueue.main.async { [self] in
+                        if !(isDone ?? insertEnglish(in: client)), Self.mayPressKeys() { Self.pressAgain(event) }
+                    }
+                }
+                return true
             case kVK_Escape:
                 keepKorean(in: client)
                 return true
