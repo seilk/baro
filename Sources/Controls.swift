@@ -47,7 +47,6 @@ class Control: NSView, Hovering {
     func reset() { (isUnderMouse, isPressed) = (false, false) }
 
     override var wantsUpdateLayer: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     override func mouseEntered(with event: NSEvent) { isUnderMouse = true }

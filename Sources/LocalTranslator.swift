@@ -1,14 +1,17 @@
 import Foundation
 import os
 
-/// Translates on this Mac. While one translation runs, only the newest request waits for its turn.
+/// Translates on this Mac. While one translation runs, only the newest request of each purpose waits for its turn.
 final class LocalTranslator: @unchecked Sendable {
     typealias Update = Translator.Update
 
     private let path: String
     private let cache: String?  // where to keep what the model made of the examples; never anything the user typed
     private let queue = DispatchQueue(label: "translator", qos: .userInitiated)
-    private let requests = OSAllocatedUnfairLock(initialState: (newest: 0, cancelled: 0))
+    private let requests = OSAllocatedUnfairLock(initialState: [Requests(), Requests()])  // by purpose
+    private let uses = OSAllocatedUnfairLock(initialState: 0)
+
+    private struct Requests { var newest = 0, cancelled = 0 }
 
     // Only touched on `queue`
     private var model: Model?
@@ -36,12 +39,12 @@ final class LocalTranslator: @unchecked Sendable {
     /// `onUpdate` runs on the main thread, and never after `cancel`. A request that has started is finished even if a newer
     /// one is waiting: its result is a preview for the user and a draft for the model.
     func translate(_ text: String, onUpdate: @escaping (Update) -> Void) {
-        run(onUpdate) { try self.english(text, isWanted: $0, onPartial: $1) }
+        run(.typing, onUpdate) { try self.english(text, isWanted: $0, onPartial: $1) }
     }
 
     /// The same for a text in any language, that is not going to change.
     func translate(_ text: String, to language: Language, onUpdate: @escaping (Update) -> Void) {
-        run(onUpdate) { try self.read(text, to: language, isWanted: $0, onPartial: $1) }
+        run(.reading, onUpdate) { try self.read(text, to: language, isWanted: $0, onPartial: $1) }
     }
 
     /// The next sentence of a text that has been translated up to here. Nil when nobody waits for it any more.
@@ -60,11 +63,13 @@ final class LocalTranslator: @unchecked Sendable {
     }
 
     private func run(
-        _ onUpdate: @escaping (Update) -> Void, _ work: @escaping (_ isWanted: () -> Bool, _ onPartial: (String) -> Void) throws -> String?
+        _ purpose: Translator.Purpose, _ onUpdate: @escaping (Update) -> Void,
+        _ work: @escaping (_ isWanted: () -> Bool, _ onPartial: (String) -> Void) throws -> String?
     ) {
-        let id = requests.withLock { $0.newest += 1; return $0.newest }
-        let isNewest = { self.requests.withLock { $0.newest == id } }
-        let isWanted = { self.requests.withLock { $0.cancelled < id } }
+        let own = purpose.rawValue
+        let id = requests.withLock { $0[own].newest += 1; return $0[own].newest }
+        let isNewest = { self.requests.withLock { $0[own].newest == id } }
+        let isWanted = { self.requests.withLock { $0[own].cancelled < id } }
         let send = { (update: Update) in
             DispatchQueue.main.async { if isWanted() { onUpdate(update) } }
         }
@@ -79,15 +84,19 @@ final class LocalTranslator: @unchecked Sendable {
         unloadWhenIdle()
     }
 
-    /// Drops all requests so far.
-    func cancel() {
-        requests.withLock { $0.cancelled = $0.newest }
+    /// Drops all of its requests so far.
+    func cancel(_ purpose: Translator.Purpose) {
+        requests.withLock { $0[purpose.rawValue].cancelled = $0[purpose.rawValue].newest }
+    }
+
+    func unload() {
+        queue.async { self.model = nil }
     }
 
     private func unloadWhenIdle() {
-        let id = requests.withLock { $0.newest }
+        let id = uses.withLock { $0 += 1; return $0 }
         queue.asyncAfter(deadline: .now() + Self.idleTime) {
-            if self.requests.withLock({ $0.newest == id }) { self.model = nil }
+            if self.uses.withLock({ $0 == id }) { self.model = nil }
         }
     }
 

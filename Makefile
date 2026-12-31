@@ -3,9 +3,13 @@
 MODEL     ?= 7B
 
 APP       := build/Baro.app
-METHODS   := $(HOME)/Library/Input Methods
-INSTALLED := $(METHODS)/Baro.app
 SUPPORT   := $(HOME)/Library/Application Support/Baro
+INSTALLED := $(SUPPORT)/Baro.app
+METHODS   := $(HOME)/Library/Input Methods
+KEYBOARD  := $(METHODS)/Baro.app
+# macOS takes every end but -9 for a crash, and after ten of those in half an hour all open apps refuse the keyboard. It would
+# also only start Baro at the next text field, too late for a PDF.
+RESTART   := pkill -9 -x Baro; sleep 0.5; open -g "$(INSTALLED)"
 LLAMA     := build/llama/build-apple/llama.xcframework/macos-arm64_x86_64
 SWIFTC    := swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -F $(LLAMA) -framework llama -Xlinker -rpath -Xlinker
 
@@ -48,27 +52,31 @@ bench: build/llama
 	build/bench
 
 # The model stays outside of the app. That leaves macOS little to check after an update, so Baro is only gone for a moment.
+# While it is on, a copy of the app among the input methods is the keyboard. The app puts it there (Sources/Keyboard.swift). An update
+# takes its place in one step. If it was gone for a moment, open windows would lose it. The old one goes with the old app.
 install: app build/model-$(MODEL).gguf
-	mkdir -p "$(METHODS)" "$(SUPPORT)"
+	mkdir -p "$(METHODS)" "$(INSTALLED)"
 	[ -f "$(SUPPORT)/Hy-MT3-$(MODEL).gguf" ] || cp -c build/model-$(MODEL).gguf "$(SUPPORT)/Hy-MT3-$(MODEL).gguf"
 	touch "$(SUPPORT)/Hy-MT3-$(MODEL).gguf"  # Baro takes the newest one
-	swift Tools/inputsource.swift chosen > build/chosen
+	new=$$(mktemp -d "$(INSTALLED)/XXXXXX") && cp -cR $(APP) "$$new/" && swift Tools/inputsource.swift swap "$$new/Baro.app" "$(KEYBOARD)"
+	[ ! -e "$(SUPPORT)/Off" ] || mv "$(SUPPORT)/Off" "$(INSTALLED)/"
 	rm -rf "$(INSTALLED)"
 	cp -cR $(APP) "$(INSTALLED)"
-	-pkill -x Baro
-	open -g "$(INSTALLED)"  # macOS would only start it at the next text field, too late for a PDF
-	swift Tools/inputsource.swift add "$(INSTALLED)" $$(cat build/chosen)
+	$(RESTART)
+	swift Tools/inputsource.swift show
 	"$(INSTALLED)/Contents/MacOS/Baro" translate "준비됐어요!" -writer local  # the first run compiles the GPU code, which takes a while
 
 # Asks for the Letsur key without showing it. An empty one removes the key.
 key:
 	@printf "Letsur API key: "; stty -echo 2>/dev/null; read -r key; stty echo 2>/dev/null; echo; \
 		printf '%s\n' "$$key" | "$(INSTALLED)/Contents/MacOS/Baro" key
-	-pkill -x Baro
-	open -g "$(INSTALLED)"
+	$(RESTART)
 
 uninstall:
-	swift Tools/inputsource.swift remove "$(INSTALLED)"
-	-pkill -x Baro
+	-"$(INSTALLED)/Contents/MacOS/Baro" uninstall
+	[ -e "$(KEYBOARD)" ] || cp -cR "$(INSTALLED)" "$(KEYBOARD)"  # or macOS would not find what it is to forget
+	swift Tools/inputsource.swift remove "$(KEYBOARD)"
+	-pkill -9 -x Baro
+	mv "$(KEYBOARD)" "$(INSTALLED)/"
 	rm -rf "$(INSTALLED)"
 	rm -rf "$(HOME)/Library/Caches/dev.baro.inputmethod.Baro" "$(HOME)/Library/Application Support/Baro"

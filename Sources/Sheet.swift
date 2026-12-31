@@ -53,11 +53,13 @@ final class Sheet {
     }
 
     private static func typeset(_ notice: Notice) -> NSAttributedString {
-        let icon = NSTextAttachment()
+        let (icon, style, font) = (NSTextAttachment(), NSMutableParagraphStyle(), NSFont.systemFont(ofSize: 11))
         icon.image = Look.symbol(notice.symbol, size: 11)
+        style.headIndent = icon.image!.size.width + NSAttributedString(string: "  ", attributes: [.font: font]).size().width  // all lines begin below the first
         let result = NSMutableAttributedString(attachment: icon)
         result.append(NSAttributedString(string: "  " + notice.text))
-        result.addAttributes([.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor], range: NSRange(location: 0, length: result.length))
+        result.addAttributes(
+            [.font: font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style], range: NSRange(location: 0, length: result.length))
         return result
     }
 

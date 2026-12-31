@@ -19,7 +19,7 @@ final class InputController: IMKInputController {
     private static var kept: Kept?
     private static var search: Timer?  // for the kept text
     private static var farewell: Timer?  // the caret is gone; the panel follows if it does not come back
-    private static var lastClick = (date: Date.distantPast, point: NSPoint.zero)
+    private static var lastClick = (date: Date.distantPast, point: NSPoint.zero, wasSent: false)
 
     /// Some Korean, and its English so far.
     private struct Draft {
@@ -31,8 +31,9 @@ final class InputController: IMKInputController {
         var place: Panel.Place?
     }
 
-    private weak var field: IMKTextInput?
-    private var isInGhostty = false
+    private(set) weak var field: IMKTextInput?
+    private(set) var isInGhostty = false
+    private var holdsSecrets = false  // a password manager
     private var composer = Composer()
     private var waiting: Composer?  // Return was pressed before the English was ready
     private var replacing: NSRange?  // plain text that the next underlined text takes the place of
@@ -42,14 +43,19 @@ final class InputController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         guard let client = sender as? IMKTextInput else { return }
-        client.overrideKeyboard(withKeyboardNamed: "com.apple.keylayout.ABC")
         let app = client.bundleIdentifier()
-        (field, Self.active, isInGhostty) = (client, self, Ghostty.isApp(app))
+        (field, Self.active, isInGhostty, holdsSecrets) = (client, self, Ghostty.isApp(app), Highlighter.holdsSecrets(app))
+        if Power.shared.isOn { begin(in: client) }
+    }
+
+    private func begin(in client: IMKTextInput) {
+        client.overrideKeyboard(withKeyboardNamed: "com.apple.keylayout.ABC")
         Ghostty.takeKeys(isInGhostty)
         Self.farewell?.invalidate()
-        Self.translator.warmUp()
+        Self.warmUp()
+        let app = client.bundleIdentifier()
         Log.session.info("on in \(app ?? "?", privacy: .public)")
-        if Self.kept == nil { Self.panel.hide(for: .typing) } else { lookForKept() }
+        if let kept = Self.kept, kept.app == app { lookForKept() } else { Self.panel.hide(for: .typing) }
     }
 
     override func deactivateServer(_ sender: Any!) {
@@ -68,8 +74,37 @@ final class InputController: IMKInputController {
         letGo(in: client)
     }
 
+    private static func warmUp() {
+        if active?.translates ?? Settings[.typing] { translator.warmUp() }
+    }
+
     static func appChanged(to app: String?) {
         if app != kept?.app { panel.hide(for: .typing) }
+        guard -lastClick.date.timeIntervalSinceNow < 0.3 else { return }
+        // The click was for that, and has not sent anything
+        lastClick.date = .distantPast
+        kept?.maybeSent = lastClick.wasSent
+    }
+
+    /// Where a password may be typed, Baro is a plain Korean keyboard, and nothing goes to a server.
+    var isPrivate: Bool { holdsSecrets || Self.isSecure() }
+    private var translates: Bool { Settings[.typing] && !isPrivate }
+
+    /// Terminals say so while one of their programs asks for a password.
+    static var isSecure: () -> Bool = IsSecureEventInputEnabled
+
+    /// Baro is on again. Some apps have never left it.
+    static func start() {
+        if let controller = active, let client = controller.field { controller.begin(in: client) }
+    }
+
+    /// Baro is being turned off. What was typed stays as it is.
+    static func stop() {
+        Highlighter.shared.dismiss()
+        if let controller = active, let client = controller.field { controller.keepKorean(in: client) }
+        forget()
+        Ghostty.takeKeys(false)
+        translator.unload()
     }
 
     override func composedString(_ sender: Any!) -> Any! {
@@ -82,16 +117,43 @@ final class InputController: IMKInputController {
 
     override func menu() -> NSMenu! { Menu.make() }
 
-    // InputMethodKit sends the menu's actions here
+    // The menu's actions come here
     @objc func toggleTyping(_ sender: Any?) { Menu.toggle(.typing) }
     @objc func toggleHighlights(_ sender: Any?) { Menu.toggle(.highlights) }
     @objc func toggleEverywhere(_ sender: Any?) { Menu.toggle(.everywhere) }
     @objc func toggleTerms(_ sender: Any?) { Menu.toggle(.terms) }
-    @objc func chooseClaude(_ sender: Any?) { Settings.writer = .claude }
-    @objc func chooseGemini(_ sender: Any?) { Settings.writer = .gemini }
-    @objc func chooseLocal(_ sender: Any?) { Settings.writer = .local }
-    @objc func chooseKorean(_ sender: Any?) { Settings.foreign = .korean }
-    @objc func chooseEnglish(_ sender: Any?) { Settings.foreign = .english }
+    @objc func chooseClaude(_ sender: Any?) { Menu.choose(.claude) }
+    @objc func chooseGemini(_ sender: Any?) { Menu.choose(.gemini) }
+    @objc func chooseLocal(_ sender: Any?) { Menu.choose(.local) }
+    @objc func chooseKorean(_ sender: Any?) { Menu.choose(foreign: .korean) }
+    @objc func chooseEnglish(_ sender: Any?) { Menu.choose(foreign: .english) }
+    @objc func snoozeBriefly(_ sender: Any?) { Power.shared.choose(.briefly) }
+    @objc func snoozeForAnHour(_ sender: Any?) { Power.shared.choose(.anHour) }
+    @objc func snoozeUntilTomorrow(_ sender: Any?) { Power.shared.choose(.untilTomorrow) }
+    @objc func turnOff(_ sender: Any?) { Power.shared.choose(.forGood) }
+
+    /// Translation while typing was switched on or off. What is being typed goes on, with its English or without.
+    static func typingChanged() {
+        let controller = active
+        if Settings[.typing] {
+            warmUp()
+            if let controller, !controller.composer.isEmpty, let client = controller.field { controller.translate(client) }
+        } else {
+            if let controller, controller.waiting != nil, let client = controller.field { controller.keepKorean(in: client) }
+            forget()
+        }
+    }
+
+    /// Someone else writes the translations from now on, beginning with the one in the window.
+    static func writerChanged() {
+        warmUp()
+        draft.korean = ""
+        if let controller = active, controller.isComposing, let client = controller.field {
+            controller.translate(client)
+        } else if let kept {
+            follow(kept.text.trimmingCharacters(in: .whitespaces), isUrgent: true)
+        }
+    }
 
     // MARK: - Keys
 
@@ -103,6 +165,8 @@ final class InputController: IMKInputController {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let client = sender as? IMKTextInput else { return false }
+        if Self.active !== self { activateServer(client) }  // Baro was restarted, and the app goes on as if nothing had happened
+        guard Power.shared.isOn else { return false }
         guard event.type == .keyDown else {
             letGo(in: client)
             return false  // the click is for the app
@@ -178,7 +242,7 @@ final class InputController: IMKInputController {
             composer.press(Key(letter: letter, shift: event.modifierFlags.contains(.shift), capsLock: event.modifierFlags.contains(.capsLock)))
         } else if characters == " ", waiting == nil, !composer.isEmpty, composer.text.allSatisfy(Self.markup.contains) {
             return leave(with: event, from: client)  // * and a space begin a list
-        } else if !composer.isEmpty || waiting != nil || Settings[.typing] && Self.opensSentence(characters, in: client.bundleIdentifier()) && !isThird {
+        } else if !composer.isEmpty || waiting != nil || translates && Self.opensSentence(characters, in: client.bundleIdentifier()) && !isThird {
             composer.add(characters)
             if waiting == nil, composer.text == "``" {  // ``` begins a block of code, if the app gets to see the last of them
                 isFence = true
@@ -190,7 +254,7 @@ final class InputController: IMKInputController {
         }
         update(client)
         // Without translation there is no reason to hold on to more than the word being typed
-        if !Settings[.typing], !("a"..."z").contains(letter) { keepKorean(in: client) }
+        if !translates, !("a"..."z").contains(letter) { keepKorean(in: client) }
         return true
     }
 
@@ -225,7 +289,7 @@ final class InputController: IMKInputController {
     private static func pressReturn() {
         guard let controller = active, let client = controller.field else { return }
         if Highlighter.shared.isShowing {
-            _ = Highlighter.shared.insert(in: client)
+            if !Highlighter.shared.insert(in: client) { Highlighter.shared.dismiss() }
         } else if !controller.composer.isEmpty {
             _ = controller.insertEnglish(in: client)
         } else if kept != nil {
@@ -236,7 +300,7 @@ final class InputController: IMKInputController {
 
     /// The same as the key.
     private static func pressEscape() {
-        if Highlighter.shared.isShowing { return Highlighter.shared.dismiss() }
+        if Highlighter.shared.isShowing { return Highlighter.shared.close() }
         guard let controller = active, let client = controller.field, controller.isComposing else { return forget() }
         controller.keepKorean(in: client)
     }
@@ -300,6 +364,18 @@ final class InputController: IMKInputController {
         client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: nowhere)
     }
 
+    /// A key that is only for Baro. Browsers and Ghostty use it as well unless something is underlined, so for a moment something is.
+    static func swallow(in client: IMKTextInput, then: @escaping () -> Void = {}) {
+        guard client.length() == 0 else { return }
+        let selection = client.selectedRange()
+        let end = selection.location == NSNotFound ? nowhere : NSRange(location: NSMaxRange(selection), length: 0)
+        client.setMarkedText(" ", selectionRange: NSRange(location: 1, length: 0), replacementRange: end)
+        DispatchQueue.main.async {
+            client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: nowhere)
+            then()
+        }
+    }
+
     /// The same permission as for reading text in other apps.
     static var mayPressKeys: () -> Bool = { CGPreflightPostEventAccess() }
 
@@ -333,7 +409,7 @@ final class InputController: IMKInputController {
 
     /// Returns false when there was nothing to translate, so Return and Tab do their usual work.
     private func insertEnglish(in client: IMKTextInput) -> Bool {
-        guard Settings[.typing], Self.hasKorean(composer.finishedText) else {
+        guard translates, Self.hasKorean(composer.finishedText) else {
             keepKorean(in: client)
             return false
         }
@@ -375,7 +451,7 @@ final class InputController: IMKInputController {
         let wantsEnglish = waiting != nil && composer.isEmpty
         (waiting, composer) = (nil, Composer())
         client.insertText(text, replacementRange: Self.nowhere)
-        guard Settings[.typing], Self.hasKorean(text) else { return Self.forget() }
+        guard translates, Self.hasKorean(text) else { return Self.forget() }
         Log.session.info("let go of \(text.count) characters")
         Self.kept = Kept(
             text: text, composer: wantsEnglish ? Composer(before: text, after: "") : typed, place: Self.draft.place,
@@ -386,14 +462,14 @@ final class InputController: IMKInputController {
     }
 
     static func clicked(at point: NSPoint) {
-        lastClick = (Date(), point)
+        lastClick = (Date(), point, kept?.maybeSent == true)
         if kept?.covers(point) == false { kept!.maybeSent = true }
     }
 
     /// Shows the translation again once the caret is back at the kept text. Browsers need a moment to say where it is.
     func lookForKept(after waits: ArraySlice<Double> = [0.02, 0.05, 0.1, 0.2, 0.4, 0.6]) {
         Self.stopLooking()
-        guard Self.kept != nil, composer.isEmpty, waiting == nil else { return }
+        guard Self.kept != nil, composer.isEmpty, waiting == nil, !Highlighter.shared.isShowing else { return }
         guard let wait = waits.first else { return Self.panel.hide(for: .typing) }
         Self.search = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
             guard let self, Self.active === self, let client = field else { return }
@@ -437,11 +513,12 @@ final class InputController: IMKInputController {
 
     /// Nil when the key has nothing to do with the kept text, or when it goes on as a composition.
     private func handleKept(_ event: NSEvent, _ modifiers: NSEvent.ModifierFlags, in client: IMKTextInput) -> Bool? {
-        guard Self.kept != nil, Settings[.typing], let range = Self.findKept(in: client) else { return nil }
+        guard Self.kept != nil, translates, let range = Self.findKept(in: client) else { return nil }
         switch Int(event.keyCode) {
         case kVK_Escape:
             let wasShown = Self.panel.owner == .typing
             Self.forget()
+            if wasShown { Self.swallow(in: client) }
             return wasShown ? true : nil
         case _ where Self.inserts(event):
             // Chromium gives the key to the page as well, which would send the Korean, unless something is underlined. So the
@@ -483,6 +560,8 @@ final class InputController: IMKInputController {
     // MARK: - Highlighted text
 
     var isComposing: Bool { !composer.isEmpty || waiting != nil }
+    var isSelecting: Bool { !composer.selection.isEmpty }
+    var app: String? { field?.bundleIdentifier() }
 
     /// The translation of this text is there already.
     static func isShowing(_ text: String) -> Bool {
@@ -506,16 +585,16 @@ final class InputController: IMKInputController {
         return line.height > 4 ? line : nil
     }
 
-    func replaceHighlighted(with text: String) {
-        guard let client = field, client.selectedRange().length > 0 else { return }
-        client.insertText(text, replacementRange: Self.nowhere)
+    /// A translation takes the place of what is there. If that is a part of the kept text, the rest is meant to stay as it is.
+    static func settleKept(at range: NSRange) {
+        if let kept, let start = kept.start, start < NSMaxRange(range), range.location < start + kept.text.utf16.count { forget() }
     }
 
     // MARK: - Translation
 
     private func translate(_ client: IMKTextInput) {
         let text = (waiting ?? composer).finishedText.trimmingCharacters(in: .whitespaces)
-        guard Settings[.typing], Self.hasKorean(text) else { return Self.forget() }
+        guard translates, Self.hasKorean(text) else { return Self.forget() }
         Self.kept = nil
         Self.follow(text, isUrgent: waiting != nil, isWordDone: composer.finishedText.last == " " || !text.last!.isLetter)
         Self.draft.place = place(in: client)
@@ -558,6 +637,7 @@ final class InputController: IMKInputController {
         case .failed:
             if let controller, controller.waiting != nil, let client = controller.field { return controller.keepKorean(in: client) }
             (draft.korean, draft.english) = ("", "Baro could not translate this. Esc keeps the Korean.")  // the next key tries again
+            kept?.wantsEnglish = false
         }
         if panel.owner == .typing { showDraft() }
     }
@@ -565,7 +645,7 @@ final class InputController: IMKInputController {
     /// `original` is the Korean that the English has just taken the place of.
     private static func forget(insteadOf original: String? = nil) {
         draft.pause?.invalidate()
-        translator.cancel()
+        translator.cancel(.typing)
         if let original { panel.land(for: .typing, on: draft.place, original: original) } else { panel.hide(for: .typing) }
         (draft, kept) = (Draft(), nil)
         stopLooking()

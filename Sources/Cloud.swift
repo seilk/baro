@@ -104,7 +104,7 @@ final class Cloud: Sendable {
                         if failed == 2 { throw error }
                         heard.withLock { $0 = nil }
                     }
-                    if asked == 1, heard.withLock({ $0 == nil }) { ask(.gemini, timeout: 5) }
+                    if asked == 1, !Task.isCancelled, heard.withLock({ $0 == nil }) { ask(.gemini, timeout: 5) }
                 }
                 throw Failure.cut
             }

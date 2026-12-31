@@ -16,7 +16,9 @@
 
 **Symbols.** The line symbols of macOS, one weight, no emoji: return, copy, close, no cloud, scissors. A symbol says what a button does or what a note is about.
 
-**What is shown when.** The window opens at the size that the translation will probably need, and nothing moves while the words come in. The copy button appears once there is something to copy. The close button comes only when the mouse is over the window, sits on its corner, and does the same as Esc.
+**What is shown when.** The window opens at the size that the translation will probably need, and nothing moves while the words come in. The copy button appears once there is something to copy. The close button comes only when the mouse is over the window, sits on its corner, and does the same as Esc. While Baro is off, its icon is in the menu bar, in the grey that macOS has for things that are off. At any other time there is none.
+
+**Mouse.** Words can be selected and buttons pressed. Everything else is there to move the window, also while more text comes in.
 
 **Motion.** Everything moves for a reason and ends within a quarter of a second: the glass grows out of the corner next to the text, resizes together with its words, sinks back, or lands on the text. Buttons give way under the finger. New motion takes over where the old one was. With Reduce Motion, nothing moves.
 

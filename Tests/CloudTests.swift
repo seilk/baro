@@ -35,6 +35,16 @@ func cloudTests() {
     expect(race([claude2: .init(text: "C", status: 401), gemini2: .init(text: "G", status: 401)]), .init(text: "failed", asked: [claude2, gemini2], problem: "Letsur refused the key"))
     expect(-start2.timeIntervalSinceNow < 0.15, true, "the model on this Mac takes over at once")
     expect(race([claude2: .init(text: "C", after: 2), gemini2: .init(text: "G", after: 2)], cancelAfter: 0.4), .init(text: "cancelled", asked: [claude2, gemini2]), "nobody waits any more")
+
+    // The user types on while Claude is at work on the text before. Nobody needs that one, so Gemini is not asked for it either
+    let translator = Translator(modelPath: "", cloud: fakeCloud())
+    (FakeServer.replies, FakeServer.asked) = ([claude2: .init(text: "C", after: 0.1), gemini2: .init(text: "G", after: 0.1)], [])
+    for text in ["안녕", "안녕하", "안녕하세", "안녕하세요"] {
+        translator.translate(text) { _ in }
+        RunLoop.main.run(until: Date() + 0.05)
+    }
+    RunLoop.main.run(until: Date() + 0.4)
+    expect(FakeServer.asked, Array(repeating: claude2, count: 4))
 }
 
 /// Letsur is out of reach: the model on this Mac takes over and says so, until Letsur is back.
@@ -95,8 +105,44 @@ func fallbackTests() {
     expect(cloud.problem, nil)
     expect(talk([models[0]: .init(text: "Hello.")], cloud, typing), ["… Hello.", "Hello."], "no notice any more")
 
+    // Typing and reading at the same time: both get their answer, and whoever stops waiting does not stop the other
+    for cancelled in [nil, .typing, .reading] as [Translator.Purpose?] {
+        let translator = Translator(modelPath: "", cloud: fakeCloud())
+        var (typed, read) = ("", "")
+        FakeServer.replies = Dictionary(uniqueKeysWithValues: models.map { ($0, .init(text: "Hello.", after: 0.05)) })
+        typing(translator) { if case .done(let text) = $0 { typed = text } }
+        reading(translator) { if case .done(let text) = $0 { read = text } }
+        if let cancelled { translator.cancel(cancelled) }
+        RunLoop.main.run(until: Date() + 0.4)
+        expect([typed, read], [cancelled == .typing ? "" : "Hello.", cancelled == .reading ? "" : "Hello."])
+    }
+
+    // What an option was changed for in the meantime is not taken for the new one's
+    for change in [{ Settings.writer = .gemini }, { Settings[.terms].toggle() }] {
+        let translator = Translator(modelPath: "", cloud: fakeCloud())
+        (FakeServer.replies, FakeServer.asked) = (Dictionary(uniqueKeysWithValues: models.map { ($0, .init(text: "Hello.", after: 0.05)) }), [])
+        for index in 0..<4 {  // the last one is known already
+            reading(translator) { _ in }
+            if index == 0 { change() }
+            RunLoop.main.run(until: Date() + 0.2)
+        }
+        expect(FakeServer.asked.count, 2)
+    }
+    (Settings.writer, Settings[.terms]) = (.claude, true)
+
     // Letsur breaks off in the middle: what it had begun disappears
     expect(talk(Dictionary(uniqueKeysWithValues: models.map { ($0, .init(text: "역이", isCut: true)) }), fakeCloud(), reading).last, "failed")
+
+    // Typed text fails, and the text that was highlighted after it does not. Then the notice is not for that one
+    let translator = Translator(modelPath: "", cloud: fakeCloud())
+    FakeServer.replies = [models[0]: .init(text: "", after: 0.1, error: .networkConnectionLost), models[1]: .init(text: "", error: .networkConnectionLost)]
+    translator.translate("안녕하세요.") { _ in }
+    RunLoop.main.run(until: Date() + 0.03)
+    FakeServer.replies[models[0]] = .init(text: "역이 어디예요?", after: 0.4)
+    var notices: [String] = []
+    translator.translate("Where is the station?", to: .korean) { if case .switched(let notice) = $0 { notices.append(notice) } }
+    RunLoop.main.run(until: Date() + 1)
+    expect(notices, [])
 
     // Whoever has chosen the model on this Mac needs no notice, and neither does anyone without a key
     Settings.writer = .local

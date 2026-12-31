@@ -22,7 +22,7 @@ enum Ghostty {
         let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: 1 << CGEventType.keyDown.rawValue,
             callback: { _, type, event, _ in
-                if type == .tapDisabledByTimeout { Ghostty.takeKeys(true) }
+                if type == .tapDisabledByTimeout { Ghostty.takeKeys(Power.shared.isOn && InputController.active?.isInGhostty == true) }
                 return type == .keyDown && NSEvent(cgEvent: event).map(Ghostty.takes) == true ? nil : Unmanaged.passUnretained(event)
             }, userInfo: nil)
         if let tap { CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes) }

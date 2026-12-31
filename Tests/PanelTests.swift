@@ -47,6 +47,25 @@ func panelTests() {
             window.sendEvent(event(.leftMouseUp, point, i))
         }
     }
+    /// Presses there and moves the mouse. Returns how far the glass went.
+    func pull(_ point: NSPoint, by distance: NSSize = NSSize(width: 61, height: -37), clicks: Int = 1, meanwhile: (Int) -> Void = { _ in }) -> NSSize {
+        func corner() -> NSPoint {
+            let glass = window.convertToScreen(window.content.convert(window.content.bounds, to: nil))
+            return NSPoint(x: glass.minX, y: glass.maxY)
+        }
+        let (start, from) = (corner(), window.convertPoint(toScreen: point))
+        var mouse = from
+        Glass.mouse = { mouse }
+        window.sendEvent(event(.leftMouseDown, point, clicks))
+        for step in 1...4 {
+            mouse = NSPoint(x: from.x + distance.width * CGFloat(step) / 4, y: from.y + distance.height * CGFloat(step) / 4)
+            window.sendEvent(event(.leftMouseDragged, point, clicks))
+            meanwhile(step)
+        }
+        window.sendEvent(event(.leftMouseUp, point, clicks))
+        Glass.mouse = { NSEvent.mouseLocation }
+        return NSSize(width: corner().x - start.x, height: corner().y - start.y)
+    }
     func press() {
         click(button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil), 1)
     }
@@ -81,6 +100,44 @@ func panelTests() {
     drag(spot("드래프트"), NSPoint(x: spot("드래프트").x + 2, y: spot("드래프트").y + 1))
     expect(text.selection, nil)
     expect(clipboard, "before")
+
+    // Where no words are, the mouse moves the panel: after the last line, above the terms, beside and below them. What is selected stays
+    open(korean + "\n§§§\n" + terms)
+    drag(spot("드래프트"), spot("모델이"))
+    let (end, term, line) = (spot("된다.", 2), spot("draft"), text.layout.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil))
+    let empty = [
+        NSPoint(x: end.x + 20, y: end.y), NSPoint(x: end.x + 90, y: end.y), NSPoint(x: term.x, y: (end.y + term.y) / 2), NSPoint(x: term.x + 420, y: term.y),
+        text.convert(NSPoint(x: line.maxX + 8, y: line.midY), to: nil),
+    ]
+    for point in empty {
+        for clicks in 1...3 { expect(pull(point, clicks: clicks), NSSize(width: 61, height: -37), "\(point)") }
+        expect(text.selection, "드래프트 모델이")
+    }
+    expect(pull(spot("타깃")), .zero, "words stay where they are")
+    drag(spot("타깃"), NSPoint(x: end.x + 90, y: end.y))
+    expect(clipboard, "타깃 모델이 자신 없는 바로 그 지점에서 확신을 보이기 때문이다. 그래서 speculative decoding은 가장 필요할 때 도움이 덜 된다.")
+    drag(NSPoint(x: end.x + 5, y: end.y), spot("도움이"))
+    expect(clipboard, "도움이 덜 된다.", "a selection may begin right after the last letter")
+    expect(pull(button.convert(NSPoint(x: 13, y: 12), to: nil)), .zero)
+
+    // It closes while the mouse has it, and never hears that the button was let go
+    window.sendEvent(event(.leftMouseDown, empty[0]))
+    Highlighter.shared.dismiss()
+    open(korean)
+    expect(pull(spot("타깃")), .zero, "the next one does not stick to the mouse")
+
+    // More text comes in while the mouse has the panel, which gets larger. In a field, its window also has to reach the original
+    for isReplaceable in [false, true] {
+        Highlighter.shared.dismiss()
+        s = Session()
+        Highlighter.shared.show("Tail latency is dominated by stragglers.", at: place, isReplaceable: isReplaceable)
+        s.translator.reply(.preview("이 차이는"))
+        let gone = pull(NSPoint(x: spot("차이는", 2).x + 40, y: spot("차이는").y), by: NSSize(width: -201, height: -123)) { step in
+            s.translator.reply(step < 4 ? .preview(String(korean.prefix(step * 30))) : .done(korean + "\n§§§\n" + terms))
+        }
+        expect(gone, NSSize(width: -201, height: -123))
+        expect(pull(NSPoint(x: spot("된다.", 2).x + 40, y: spot("된다.").y)), NSSize(width: 61, height: -37), "and again")
+    }
 
     // The selection stays while the rest arrives, unless the text changes
     open("이 차이는 대부분", isDone: false)
@@ -334,7 +391,7 @@ func panelTests() {
     Panel.clipboard.releaseGlobally()
 }
 
-private extension NSView {
+extension NSView {
     func all<T: NSView>(_ type: T.Type) -> [T] { (self as? T).map { [$0] } ?? [] + subviews.flatMap { $0.all(type) } }
     func first<T: NSView>(_ type: T.Type) -> T? { all(type).first }
 }

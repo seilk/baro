@@ -94,17 +94,22 @@ enum Selection {
     /// When the user last copied something, which has to stay on the clipboard.
     static var userCopied = Date.distantPast
 
-    /// Presses Edit > Copy, takes the text and puts back what was on the clipboard before.
+    /// Presses Edit > Copy.
     private static func copied(from app: AXUIElement, within seconds: Double) -> String? {
         guard let copy = menuItem("C", of: app), copy.value(kAXEnabledAttribute) as? Bool != false else { return nil }
-        let clipboard = NSPasteboard.general
+        return copied(to: .general, within: seconds) { AXUIElementPerformAction(copy, kAXPressAction as CFString) == .success }
+    }
+
+    /// Has the app copy, takes the text and puts back what was on the clipboard before.
+    static func copied(to clipboard: NSPasteboard, within seconds: Double, by copying: () -> Bool) -> String? {
+        let start = Date()
         let before = (clipboard.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
             for type in item.types { item.data(forType: type).map { _ = copy.setData($0, forType: type) } }
             return copy
         }
         let count = clipboard.changeCount
-        guard AXUIElementPerformAction(copy, kAXPressAction as CFString) == .success else { return nil }
+        guard copying() else { return nil }
         var text: String?
         for _ in 0..<Int(seconds * 100) where text == nil {
             usleep(10_000)
@@ -112,8 +117,8 @@ enum Selection {
         }
         guard clipboard.changeCount != count else { return nil }
         let isWholeLine = clipboard.data(forType: .init("org.chromium.web-custom-data"))?.range(of: wholeLine) != nil
-        // If they did so in the meantime, it is the same text that is there now
-        if -userCopied.timeIntervalSinceNow > seconds + 0.2 {
+        // If they did so in the meantime, it is the same text that is there now. An app may need a moment for it.
+        if start.timeIntervalSince(userCopied) > 0.2 {
             clipboard.clearContents()
             clipboard.writeObjects(before)
         }

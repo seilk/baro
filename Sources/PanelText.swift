@@ -1,7 +1,7 @@
 import AppKit
 
 /// The text on the glass. The panel never has the focus, so this does by itself what a text view would do: dragging selects
-/// whole words, a double click one word and a triple click a sentence.
+/// whole words, a double click one word and a triple click a sentence. Dragging where no words are moves the panel.
 final class PanelText: Flipped, NSLayoutManagerDelegate {
     /// The mouse was let go with something selected.
     var onSelect: () -> Void = {}
@@ -36,7 +36,7 @@ final class PanelText: Flipped, NSLayoutManagerDelegate {
         let isNew = !storage.isEqual(to: content)
         if isNew {
             // What is selected stays selected while the rest of a translation arrives
-            let (old, new, end) = (storage.string as NSString, content.string as NSString, NSMaxRange(selected))
+            let (old, new, end) = (storage.string as NSString, content.string as NSString, max(NSMaxRange(selected), pressed.map { NSMaxRange($0.block) } ?? 0))
             if new.length < end || new.substring(to: end) != old.substring(to: end) { deselect() }
             rule = nil
             if content.length > 0, window?.isVisible == true, !Look.isStill() {
@@ -142,8 +142,12 @@ final class PanelText: Flipped, NSLayoutManagerDelegate {
 
     // MARK: - Mouse
 
-    override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// The mouse is only for the words. The rest of a line, the space above the terms and all that is below the text belong to the glass.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) != nil && hasText(at: convert(point, from: superview)) ? self : nil
+    }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -177,6 +181,15 @@ final class PanelText: Flipped, NSLayoutManagerDelegate {
     override func mouseUp(with event: NSEvent) {
         if pressed != nil, selected.length > 0 { onSelect() }
         pressed = nil
+    }
+
+    private func hasText(at point: NSPoint) -> Bool {
+        guard layout.numberOfGlyphs > 0 else { return false }
+        let glyph = layout.glyphIndex(for: point, in: container)
+        var line = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        let height = (storage.attribute(Look.Line.key, at: layout.characterIndexForGlyph(at: glyph), effectiveRange: nil) as? Look.Line)?.height ?? line.height
+        (line.origin.y, line.size.height) = (line.maxY - height, height)
+        return line.insetBy(dx: -5, dy: 0).contains(point)  // a selection may begin right after the last letter
     }
 
     // MARK: - Blocks

@@ -1,28 +1,47 @@
-// Adds Baro to the input menu, or takes it out. Usage: swift inputsource.swift add|remove <Baro.app>
-// `chosen` tells whether it is the keyboard in use. After an update, `add <Baro.app> yes` makes it that again.
+// What `make install` and `make uninstall` do about the keyboard. Usage: swift inputsource.swift swap <new> <old>|show|remove <Baro.app>
 import Carbon
 
-let action = CommandLine.arguments[1]
-let app = URL(fileURLWithPath: CommandLine.arguments.dropFirst(2).first ?? "") as CFURL
+let settings = UserDefaults(suiteName: "dev.baro.inputmethod.Baro")!
+let isOff = settings.object(forKey: "off") != nil
 let filter = [kTISPropertyBundleID as String: "dev.baro.inputmethod.Baro"] as CFDictionary
 
 func isTrue(_ property: CFString, _ source: TISInputSource) -> Bool {
     TISGetInputSourceProperty(source, property).map { CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque($0).takeUnretainedValue()) } ?? false
 }
-func isEnabled(_ source: TISInputSource) -> Bool { isTrue(kTISPropertyInputSourceIsEnabled, source) }
 func sources() -> [TISInputSource] { TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource] ?? [] }
 
-if action == "chosen" {
-    print(sources().contains { isTrue(kTISPropertyInputSourceIsSelected, $0) } ? "yes" : "no")
-} else if action == "remove" {
-    for source in sources() { TISDisableInputSource(source) }
-} else if !sources().isEmpty, sources().allSatisfy(isEnabled) {
-    print("Baro is up to date. Macs only ask once whether to allow it.")  // enabling it again would bring the question back
-} else {
-    TISRegisterInputSource(app)
-    for source in sources() where !isEnabled(source) { TISEnableInputSource(source) }
+/// It takes macOS a moment to take an update in.
+func isAllowed() -> Bool {
+    for _ in 1...10 {
+        if sources().contains(where: { isTrue(kTISPropertyInputSourceIsEnabled, $0) }) { return true }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+    }
+    return false
+}
+
+switch CommandLine.arguments[1] {
+case "swap":
+    let isThere = renamex_np(CommandLine.arguments[2], CommandLine.arguments[3], UInt32(RENAME_SWAP)) == 0
+    guard isThere || errno == ENOENT else {
+        perror("cannot replace the keyboard")
+        exit(1)
+    }
+    // Open windows go on with the new one by themselves. Only one that is not switched on yet joins the keyboards when it starts,
+    // as if it had been off until now
+    if isOff || isThere && isAllowed() { break }
+    settings.set(false, forKey: "wasChosen")
+    settings.synchronize()
+case "show" where isOff:
+    print("Baro is up to date, and off. Its icon in the menu bar turns it on.")
+case "show" where isAllowed():
+    print("Baro is up to date. Macs only ask once whether to allow it.")
+case "show":
     print(sources().isEmpty
         ? "Log out and in once, then add Baro in System Settings > Keyboard > Input Sources > Korean."
         : "Allow Baro if macOS asks. Then choose it in the input menu, at the right of the menu bar.")
+case "remove":
+    TISRegisterInputSource(URL(fileURLWithPath: CommandLine.arguments[2]) as CFURL)
+    for source in sources() { TISDisableInputSource(source) }
+default:
+    break
 }
-if action == "add", CommandLine.arguments.last == "yes", let source = sources().first { TISSelectInputSource(source) }

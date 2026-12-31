@@ -97,20 +97,24 @@ final class Field: NSObject, IMKTextInput {
 /// Answers only when told to.
 final class SlowTranslator: Translator, @unchecked Sendable {
     var asked: [String] = []
-    private var answer: ((Update) -> Void)?
+    var (warmed, unloaded) = (0, 0)
+    private var answers: [Purpose: (Update) -> Void] = [:]
+    private var last = Purpose.typing
 
-    override func warmUp() {}
-    override func cancel() { answer = nil }
+    override func warmUp() { warmed += 1 }
+    override func cancel(_ purpose: Purpose) { answers[purpose] = nil }
+    override func unload() { (answers, unloaded) = ([:], unloaded + 1) }
     override var pause: (inWord: Double, afterWord: Double) { (0.15, 0) }
     override func translate(_ text: String, onUpdate: @escaping (Update) -> Void) {
         asked.append(text)
-        answer = onUpdate
+        (answers[.typing], last) = (onUpdate, .typing)
     }
     override func translate(_ text: String, to language: Language, onUpdate: @escaping (Update) -> Void) {
         asked.append("\(language.rawValue): \(text)")
-        answer = onUpdate
+        (answers[.reading], last) = (onUpdate, .reading)
     }
-    func reply(_ update: Update) { answer?(update) }
+    /// Answers whoever has asked last, unless told otherwise.
+    func reply(_ update: Update, to purpose: Purpose? = nil) { answers[purpose ?? last]?(update) }
 }
 
 /// Someone typing in one field.
@@ -122,12 +126,13 @@ struct Session {
     private static var last: Session?
     static var pressedAgain: [Int] = []  // key codes
 
-    init(app: String = "test") {
+    /// An app that was open when Baro was restarted does not say that the caret is in its field.
+    init(app: String = "test", isAnnounced: Bool = true) {
         field.app = app
         if let last = Self.last { InputController.active?.deactivateServer(last.field) }
         InputController.translator = translator
         controller = InputController()
-        controller.activateServer(field)
+        if isAnnounced { controller.activateServer(field) }
         (Self.last, Self.pressedAgain) = (self, [])
     }
 
@@ -149,8 +154,8 @@ struct Session {
         (field.isInKey, field.inserted, field.losesText) = (true, 0, Ghostty.isApp(field.app) && [kVK_Tab, kVK_ANSI_KeypadEnter].contains(code))
         let isTaken = (other ?? controller).handle(event, client: field)
         (field.isInKey, field.losesText) = (false, false)
-        // Chromium lets a page see the key all the same if it neither found nor left anything underlined
-        let isLeaked = field.isChromium && !wasUnderlined && field.marked.isEmpty && field.inserted < 2
+        // Chromium lets a page see the key all the same if it neither found nor left anything underlined, and Ghostty a program
+        let isLeaked = !wasUnderlined && field.marked.isEmpty && (field.isChromium && field.inserted < 2 || Ghostty.isApp(field.app) && field.inserted == 0)
         let isDropped = Ghostty.isApp(field.app) && wasUnderlined && field.inserted > 0  // it only sends the text
         return !isTaken && !isDropped || isLeaked
     }
@@ -166,5 +171,11 @@ struct Session {
         wait(0.1)
     }
 
-    func wait(_ seconds: Double = 0.01) { RunLoop.main.run(until: Date() + seconds) }
+    /// Whatever the main queue had to do before that is done as well, even when the window took longer to draw.
+    func wait(_ seconds: Double = 0.01) {
+        var isDone = false
+        DispatchQueue.main.async { isDone = true }
+        RunLoop.main.run(until: Date() + seconds)
+        while !isDone { RunLoop.main.run(mode: .default, before: Date() + 0.01) }
+    }
 }

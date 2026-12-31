@@ -33,9 +33,10 @@ final class Panel {
     private var width: CGFloat = 0  // only grows while the user types, so nothing jitters
     private var isAbove: Bool?
     private var spot: Spot?
-    private var moved = NSSize.zero  // how far the user has dragged the panel
+    private var moved = NSSize.zero  // how far the user had dragged the panel when it was shown last
     private var copyable: String?  // what the button copies when nothing is selected
     private var copied = 0  // the state of the clipboard after that
+    private var copying: Timer?  // once the app has
 
     private static let widest: CGFloat = 460
 
@@ -109,7 +110,7 @@ final class Panel {
     /// The text has taken the place of `original`, so the glass settles there and melts away.
     func land(for owner: Owner, on place: Place?, original: String) {
         guard self.owner == owner else { return }
-        guard let place, place.first.height > 4 else { return hide() }
+        guard let place, place.first.height > 4, hypot(shift.width, shift.height) < 4 else { return hide() }
         // How large the letters are in the app: from the width of the original, or else from the height of its line
         let count = original.utf16.count
         var scale = place.first.height / 17
@@ -122,6 +123,7 @@ final class Panel {
     }
 
     private func forget() {
+        copying?.invalidate()
         (owner, width, isAbove, spot, moved, copyable) = (nil, 0, nil, nil, .zero, nil)
     }
 
@@ -129,9 +131,12 @@ final class Panel {
         if self.owner != owner { hide() }
         self.owner = owner
         copyable = copying
-        if sheet.glass.isOpen { moved = NSSize(width: moved.width + sheet.glass.moved.width, height: moved.height + sheet.glass.moved.height) }
+        if sheet.glass.isOpen { moved = shift }
         sheet.begin(insertion: insertion, notice: notice, canCopy: copying != nil)
     }
+
+    /// How far the panel is from where it would be.
+    private var shift: NSSize { NSSize(width: moved.width + sheet.glass.moved.width, height: moved.height + sheet.glass.moved.height) }
 
     private static func screen(of place: Place) -> NSRect {
         (NSScreen.screens.first { $0.frame.contains(place.last.origin) } ?? NSScreen.main)?.visibleFrame ?? .zero
@@ -144,7 +149,7 @@ final class Panel {
         guard let string = sheet.text.selection ?? copyable else { return }
         Self.clipboard.clearContents()
         Self.clipboard.setString(string, forType: .string)
-        copied = Self.clipboard.changeCount
+        (copied, Selection.userCopied) = (Self.clipboard.changeCount, Date())
         Log.session.info("copied \(string.count) characters")
         sheet.copyButton.confirm()
     }
@@ -154,7 +159,8 @@ final class Panel {
     func copyAfterApp() {
         guard sheet.text.selection != nil else { return }
         let end = Date() + 1
-        Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] timer in
+        copying?.invalidate()
+        copying = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { [weak self] timer in
             let isDone = Self.clipboard.changeCount != self?.copied
             if isDone { self?.copy() }
             if isDone || Date() > end { timer.invalidate() }

@@ -28,7 +28,6 @@ final class Glass: NSPanel {
         backgroundColor = .clear
         hasShadow = false  // the rim has it, because the one of the window does not move with the glass
         hidesOnDeactivate = false
-        isMovableByWindowBackground = true
         allowsToolTipsWhenApplicationIsInactive = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         for view in [content, close] as [Hovering] { view.onHover = { [weak self] in self?.hoverChanged() } }
@@ -167,6 +166,28 @@ final class Glass: NSPanel {
 
     // MARK: - Mouse
 
+    private var grip: NSPoint?  // where the mouse has the glass
+
+    /// Whatever is no word and no button moves the glass. macOS could do that as well, but not while more text comes in: it would
+    /// go on with the window as it was when the mouse was pressed.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { grip = isOnContent(event.locationInWindow) ? nil : Self.mouse() }
+        switch event.type {
+        case .leftMouseDown where grip != nil: break
+        case .leftMouseDragged where grip != nil:
+            let (mouse, old) = (Self.mouse(), frame.origin)
+            setFrameOrigin(NSPoint(x: old.x + mouse.x - grip!.x, y: old.y + mouse.y - grip!.y))
+            grip = NSPoint(x: grip!.x + frame.minX - old.x, y: grip!.y + frame.minY - old.y)  // a window only moves by whole points
+        case .leftMouseUp where grip != nil: grip = nil
+        default: super.sendEvent(event)
+        }
+    }
+
+    private func isOnContent(_ point: NSPoint) -> Bool {
+        let view = contentView?.hitTest(point)
+        return view is PanelText || view is Control
+    }
+
     private var resting = NSPoint.zero  // where the mouse was when the glass came. If it opens under it, nobody is pointing at it.
 
     static var mouse: () -> NSPoint = { NSEvent.mouseLocation }
@@ -200,6 +221,7 @@ final class Hoverable: Flipped, Hovering {
         (layer!.cornerRadius, layer!.cornerCurve) = (Glass.radius, .continuous)
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? { Menu.make() }
     override func mouseEntered(with event: NSEvent) { saw(true) }
     override func mouseMoved(with event: NSEvent) { saw(true) }
     override func mouseExited(with event: NSEvent) { saw(false) }

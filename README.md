@@ -14,7 +14,7 @@ Type Korean in any app. The English a native speaker would have written appears 
 
 ![A sentence of a paper, and what it means in Korean](docs/reading.png)
 
-**In the window.** Drag over words to copy them, double click a word, triple click a sentence. Long translations scroll. The window stays while the page behind it scrolls, and you can drag it out of the way. Move the mouse over it, and a button to close it appears on its corner. Clicking the green key does the same as Return.
+**In the window.** Drag over words to copy them, double click a word, triple click a sentence. Dragging anywhere else moves the window. Long translations scroll, and the window stays while the page behind it scrolls. Move the mouse over it, and a button to close it appears on its corner. Clicking the green key does the same as Return.
 
 | Key | What it does |
 |---|---|
@@ -24,7 +24,9 @@ Type Korean in any app. The English a native speaker would have written appears 
 | ←, →, delete | Edit the Korean. With Option by word, with Command to the end of the line, and with Shift they select, as in any other text. |
 | ⌘C, ⌘X, ⌘V, ⌘A | Work as usual. What you paste becomes part of the sentence and of its translation. |
 
-Everything can be switched on and off in Baro's input menu, at the right of the menu bar.
+Everything can be switched on and off in Baro's input menu, at the right of the menu bar. macOS only shows Baro's part of it while the cursor is in a text field, so a right click on Baro's window opens the same options.
+
+**Not now?** The same options snooze Baro for 30 minutes, for an hour or until tomorrow, or turn it off. Then it is gone from the input menu and from the switcher, translates nothing, and gives its memory back. All that is left is a grey icon in the menu bar, and the menu there turns Baro on again.
 
 ## Who translates
 
@@ -60,11 +62,13 @@ make key
 
 To translate text outside of text fields, such as PDFs, macOS has to allow Baro under System Settings > Privacy & Security > Accessibility. Baro asks for it once. It stays allowed after updates, because `make install` signs every build with the same certificate, which it creates on your Mac.
 
+Baro starts when you log in, so that it also translates before you have clicked into a text field, and so that its icon is there while it is off. macOS tells you once that it has added a login item. If you switch that off, Baro still works, but after a login its icon only comes back when you open `~/Library/Application Support/Baro/Baro.app`.
+
 `make uninstall` removes Baro.
 
 ## What leaves your Mac
 
-With Claude or Gemini, the Korean you type and the text you highlight go to Letsur. With the model on this Mac, nothing does. Baro does nothing in password fields and password managers, and it keeps no history.
+With Claude or Gemini, the Korean you type and the text you highlight go to Letsur. With the model on this Mac, nothing does. In password fields and password managers, and while a terminal asks for a password, Baro translates nothing. It keeps no history.
 
 macOS lets Baro see the keys you press in other apps. It only looks for the ones that select, copy or close something, and it remembers none of them.
 
@@ -92,7 +96,7 @@ A thousand typed sentences used about 1 unit of Letsur credit with Claude and 2 
 ## Development
 
 ```bash
-make test    # about 3,500 checks, also with Letsur cut off
+make test    # about 3,800 checks, also with Letsur cut off
 make bench   # how long Baro itself takes
 build/Baro.app/Contents/MacOS/Baro translate "내일 봬요!"
 ```
