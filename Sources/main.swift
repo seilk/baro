@@ -24,7 +24,7 @@ case "translate", "read":
         if isTyping {
             InputController.translator.translate(line, onUpdate: show)
         } else {
-            InputController.translator.translate(line, to: Passage.target(of: line) ?? .korean, onUpdate: show)
+            InputController.translator.translate(Passage.cut(line).passage, to: Passage.target(of: line) ?? .korean, onUpdate: show)
         }
     }
     next()

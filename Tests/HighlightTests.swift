@@ -36,7 +36,7 @@ func highlightTests() {
     s.field.insertText("Where is the station?", replacementRange: InputController.nowhere)
     drag(s, NSRange(location: 0, length: 21))
     expect(s.translator.asked, ["korean: Where is the station?"])
-    s.translator.reply(.done("역이 어디예요?\n---\nstation: 역"))
+    s.translator.reply(.done("역이 어디예요?\n§§§\nstation: 역"))
     s.key(kVK_Return)
     expect(s.field.text, "역이 어디예요?")
 
@@ -72,7 +72,7 @@ func highlightTests() {
     Highlighter.shared.show("Where is the station?", at: Panel.Place(first: s.field.line, last: s.field.line), isReplaceable: false)
     let top = NSPoint(x: window.place.minX, y: window.place.maxY)
     window.setFrameOrigin(NSPoint(x: window.frame.minX + 70, y: window.frame.minY - 90))
-    for text in ["역이", "역이 어디예요?\n---\nstation: 역", "역이 어디예요?\n---\nstation: 역\nplatform: 승강장"] {
+    for text in ["역이", "역이 어디예요?\n§§§\nstation: 역", "역이 어디예요?\n§§§\nstation: 역\nplatform: 승강장"] {
         s.translator.reply(.preview(text))
         expect(NSPoint(x: window.place.minX - top.x, y: window.place.maxY - top.y), NSPoint(x: 70, y: -90), text)
     }
@@ -247,8 +247,37 @@ func passageTests() {
     expect(Passage.target(of: "Where is the nearest station, please?"), .korean, "English always becomes Korean")
     Settings.foreign = .korean
 
+    // Korean with more English than Korean in it, and one Latin letter in Japanese
+    expect(Passage.target(of: "Transformer encoder의 output을 decoder에 feed한다"), .english)
+    expect(Passage.target(of: "loss가 plateau에 빠지면 learning rate를 $\\eta / 10$ 으로 낮춘다."), .english)
+    expect(Passage.target(of: "このモデルはXより速いです。"), .korean)
+    for (text, language) in [("네 ^^", .english), ("Nice ;)", .korean), ("Thanks <3", .korean)] as [(String, Language)] { expect(Passage.target(of: text), language, text) }
+
+    // Formulas, Markdown, prices, links and tags are part of a text, wherever it is
+    let formula = #"Bake the **same dough** in two ovens (plus a **third one** if there is time) and note the crust, the weight loss \$\Delta\mathbf{w}\$, and the share of water \$\rho\_{\text{dry}}\$. Turn them into scores \$s_k \in \[0,1]\$, and keep \$\max_k s_k\$."#
+    for text in [
+        formula, formula.replacingOccurrences(of: #"\$"#, with: "$"),
+        #"The loss $\mathcal{L}(\theta)$ falls as $\eta \to 0$, see \cite{smith2020} and Eq.~\ref{eq:loss}."#,
+        #"We draw \(z \sim \mathcal{N}(0, I)\) once and keep it."#,
+        "Let 𝑥 ∈ ℝⁿ be the input and ‖𝑥‖₂ ≤ 1, so 𝑓(𝑥) ≥ 0 holds.",
+        "It costs $5 (or $7 with tax), i.e. 40% more than last year & twice as much as in 2019!",
+        "Use `git rebase -i HEAD~3` to squash the last three commits, then push.",
+        "See [the docs](https://example.com/a_b?c=1&d=2) for **all** the options.",
+        "<p>The <b>first</b> request is slow, the <a href=\"/next\">next one</a> is not.</p>",
+        "| Model | Speed | Note |\n|---|---|---|\n| small | 12.5 | runs on a laptop |\n| large | 3.1 | needs a server |",
+        "What?! C:\\Users\\me\\notes.txt is gone... @anna #help :(",
+        "My train is late :(",
+    ] {
+        expect(Passage.target(of: text), .korean, text)
+        expect(Passage.target(of: text, inCode: true), .korean, "in a terminal: " + text)
+    }
+
     // What to leave alone
-    for text in ["getUserName", "https://example.com/a/b", "128", "~/Library/Caches", "x = foo(bar[1]) + baz;", "a", "for (int i = 0; i < n; i++) { sum += a[i]; }"] {
+    for text in [
+        "getUserName", "https://example.com/a/b", "128", "~/Library/Caches", "x = foo(bar[1]) + baz;", "a", "for (int i = 0; i < n; i++) { sum += a[i]; }",
+        #"\frac{a}{b}"#, #"$$\sum_{i=1}^{n} x_i^2 \leq \epsilon$$"#, "git commit -m \"wip\" && git push", #"{"id": 7, "tags": ["a", "b"]}"#,
+        "for name in names:\n    print(name)\n\ndef main():\n    # The first one is always there.\n    run(names[0])",
+    ] {
         expect(Passage.target(of: text), nil, text)
     }
     expect(Passage.target(of: "return value", inCode: true), nil)
@@ -270,14 +299,13 @@ func passageTests() {
             }
         }
         """
-    expect(Passage.isCode(program), true)
-    expect(Passage.isCode("for name in names:\n    print(name)\n\ndef main():\n    # The first one is always there.\n    run(names[0])"), true)
-    for prose in [
-        "Tail latency is dominated by stragglers. We attribute this gap\nlargely to the fact that the draft model, being trained on the same\ncorpus, is confident precisely where the target model is not (see\nSection 4), and that\nthe scheduler trusts it.",
-        "Hi Anna,\n\nthanks for the update! Three things:\n- the numbers in table 2 (we should double-check them)\n- the title;\n- who presents\n\nBest,\nMina",
-        "NVDEC(하드웨어 디코더)는 빠르다.\nCABAC(엔트로피 코딩)은 느리다.\n둘 다 필요하다.\n그래서 나눠 쓴다.",
-        "// The first question only wakes up the pages.\n// The next one gets an answer.\n// So it is asked twice,\n// with a short pause in between.",
-    ] { expect(Passage.isCode(prose), false, prose) }
+    expect(Passage.target(of: program), nil)
+    for (prose, language) in [
+        ("Tail latency is dominated by stragglers. We attribute this gap\nlargely to the fact that the draft model, being trained on the same\ncorpus, is confident precisely where the target model is not (see\nSection 4), and that\nthe scheduler trusts it.", .korean),
+        ("Hi Anna,\n\nthanks for the update! Three things:\n- the numbers in table 2 (we should double-check them)\n- the title;\n- who presents\n\nBest,\nMina", .korean),
+        ("RAM(주기억 장치)은 빠르다.\nHDD(하드 디스크)는 느리다.\n둘 다 필요하다.\n그래서 나눠 쓴다.", .english),
+        ("// The first question only wakes up the pages.\n// The next one gets an answer.\n// So it is asked twice,\n// with a short pause in between.", .korean),
+    ] as [(String, Language)] { expect(Passage.target(of: prose), language, prose) }
 
     // Where passwords live
     for app in ["com.1password.1password", "com.bitwarden.desktop", "com.apple.Passwords", "com.apple.keychainaccess", "org.keepassxc.keepassxc"] {
@@ -292,6 +320,16 @@ func passageTests() {
         Passage.unwrap("We attribute this gap largely to the fact that the trans-\nformer, being trained on the same data, is con\u{FB01}dent\nmost of the time."),
         "We attribute this gap largely to the fact that the transformer, being trained on the same data, is confident most of the time.")
     expect(Passage.unwrap("Hi Anna,\nthanks for the update!\n\nSee you"), "Hi Anna,\nthanks for the update!\n\nSee you")
+    for markdown in [
+        "## How the cache warms up over time\nThe first request reads all the pages from the disk.",
+        "- the first request reads every page from the disk\n- the second one finds them all in memory\n- the third one is as fast as the second",
+        "| Model | Time per request | Memory |\n|---|---|---|\n| small, without a cache | 12.5 ms | 1.2 GB |",
+    ] { expect(Passage.unwrap(markdown), markdown) }
+
+    // Formulas of web pages, copied sign by sign, and twice by KaTeX
+    expect(Formulas.join(in: "the loss \n𝐿\n(\n𝜃\n)\n is small"), "the loss 𝐿(𝜃) is small")
+    expect(Formulas.join(in: "we take \n𝑛\n=\n4\nn=4\n\u{200B}\n steps"), "we take 𝑛=4 steps")
+    expect(Formulas.join(in: "Hi\nAnna\n\nSee you"), "Hi\nAnna\n\nSee you")
 
     // As much as fits, up to the end of a sentence
     expect(Passage.cut("One. Two.").isCut, false)
@@ -305,10 +343,13 @@ func passageTests() {
     expect(Passage.cut(String(repeating: "가", count: 6000)).passage.count, 5000)
 
     // The answer, while it is being written too
-    expect(Passage.parts(of: "느리다.\n---\nstraggler: 혼자 늦는 작업").terms.first?.meaning, "혼자 늦는 작업")
-    expect(Passage.parts(of: "느리다.\n--").text, "느리다.")
-    expect(Passage.parts(of: "느리다.\n---\nstrag").terms.count, 0)
+    expect(Passage.parts(of: "느리다.\n§§§\nstraggler: 혼자 늦는 작업").terms.first?.meaning, "혼자 늦는 작업")
+    expect(Passage.parts(of: "느리다.\n§§").text, "느리다.")
+    expect(Passage.parts(of: "느리다.\n§§§\nstrag").terms.count, 0)
+    expect(Passage.parts(of: "느리다.\n\n---\n\n끝: 다음 장").text, "느리다.\n\n---\n\n끝: 다음 장", "a rule in the text is no end of it")
 
     // Nobody types like a typesetter
     expect(Voice.tidy("I’d say “no” — sorry.", for: "안 될 것 같아요"), "I'd say \"no\", sorry")
+    expect(Voice.tidy("I'm so hungry ㅠㅠ", for: "배고파 ㅠㅠ"), "I'm so hungry 😭")
+    expect(Voice.tidy("What does ㅋㅋ mean?", for: "ㅋㅋ가 무슨 뜻이에요?"), "What does ㅋㅋ mean?")
 }

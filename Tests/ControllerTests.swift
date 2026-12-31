@@ -2,6 +2,8 @@ import AppKit
 import InputMethodKit
 
 func controllerTests() {
+    markupTests()
+
     // The usual way: type, read the English, press Return
     var s = Session()
     s.type("dkssud?")
@@ -146,4 +148,52 @@ func controllerTests() {
     s.type("go")
     s.key(kVK_DownArrow, "\u{F701}")
     expect(s.field.marked, "go")
+}
+
+/// Formulas, code and bold text, right at the beginning of a sentence too.
+func markupTests() {
+    for (keys, korean, english) in [
+        (#"$\rho$rk zmaus smfuwu."#, #"$\rho$가 크면 느려져."#, #"It slows down when $\rho$ is large."#),
+        ("`main`dp dhffuwnj.", "`main`에 올려줘.", "Push it to `main`."),
+        ("**wnddy**go.", "**중요**해.", "It's **important**."),
+        ("~/.zshrc qhkwnj.", "~/.zshrc 봐줘.", "Take a look at ~/.zshrc."),
+    ] {
+        let s = Session()
+        s.type(keys)
+        s.wait()
+        expect(s.field.marked, korean)
+        expect(s.translator.asked.last, korean)
+        s.translator.reply(.done(english))
+        s.key(kVK_Return)
+        expect(s.field.text, english, "nothing of the Korean is left before it")
+    }
+
+    // In a terminal, $ opens the menu of a coding assistant, and the keys arrive in the right order
+    var s = Session(app: "com.mitchellh.ghostty")
+    s.field.isTerminal = true
+    expect(s.key(kVK_ANSI_4, "$"), true)
+    expect(s.key(kVK_ANSI_Backslash, "\\"), false)
+    expect(s.key(kVK_Return), true)
+    expect(s.field.text, "\\", "a line that goes on")
+    s.type("`main`dp dhffuwnj.")
+    s.wait()
+    expect(s.translator.asked.last, "`main`에 올려줘.")
+
+    // * and a space begin a list, and ``` a block of code: the app has to see the key that does it
+    for isChromium in [false, true] {
+        s = Session()
+        s.field.isChromium = isChromium
+        s.type("*")
+        expect(s.key(kVK_Space, " "), !isChromium)
+        s.wait()
+        expect(s.field.text, "*")
+        expect(Session.pressedAgain, isChromium ? [kVK_Space] : [])
+        s = Session()
+        s.field.isChromium = isChromium
+        s.type("``")
+        expect(s.field.text, "``")
+        expect(s.key(kVK_ANSI_Grave, "`"), true)
+        s.type("`")
+        expect(s.field.marked, "`", "a fourth one begins something new")
+    }
 }

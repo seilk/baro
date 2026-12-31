@@ -8,9 +8,9 @@ Type Korean in any app. The English a native speaker would have written appears 
 
 ## What it does
 
-**While you type.** Write Korean, English words included, without switching keyboards. When you pause, the English is there. Return inserts it, a second Return sends it. If the app takes the cursor away for a moment, or a window comes and goes, the translation stays.
+**While you type.** Write Korean, with English words, formulas or code in it, without switching keyboards. When you pause, the English is there. Return inserts it, a second Return sends it. If the app takes the cursor away for a moment, or a window comes and goes, the translation stays.
 
-**When you read.** Highlight a sentence in a PDF, a web page or a message, with the mouse or with the keyboard (⌘A, or Shift and the arrow keys). English becomes Korean the way a colleague would put it, with a line on each hard term. Japanese, Chinese and other languages become Korean or English, as you choose. In a text field, Return replaces the original.
+**When you read.** Highlight a sentence in a PDF, a web page or a message, with the mouse or with the keyboard (⌘A, or Shift and the arrow keys). English becomes Korean the way a colleague would put it, with a line on each hard term. Formulas and Markdown stay as they are. Japanese, Chinese and other languages become Korean or English, as you choose. In a text field, Return replaces the original.
 
 ![A sentence of a paper, and what it means in Korean](docs/reading.png)
 
@@ -81,7 +81,7 @@ A thousand typed sentences used about 1 unit of Letsur credit with Claude and 2 
 
 ## How it works
 
-**Which language is this word?** The keys `gksrmf` are 한글, the keys `merge` are merge. A table of 27 × 27 weights scores each pair of neighbouring keys. It is 729 characters of source code, weights included, in the spirit of [the smallest hot dog classifier](https://x.com/divamgupta/status/2137780964273316250). A list of 775 English words and a few rules handle the hard cases, such as PR을, n개 or ㄱ?. On text it had never seen, it read 99.25% of 535,957 words correctly.
+**Which language is this word?** The keys `gksrmf` are 한글, the keys `merge` are merge. A table of 27 × 27 weights scores each pair of neighbouring keys. It is 729 characters of source code, weights included, in the spirit of [the smallest hot dog classifier](https://x.com/divamgupta/status/2137780964273316250). A list of 786 English words and a few rules handle the hard cases, such as PR을, n개 or ㄱ?. On text it had never seen, it read 99.25% of 535,957 words correctly.
 
 **How does it sound native?** The instructions in [Voice.swift](Sources/Voice.swift) ask for what a native speaker would type in the same spot, and show it with examples. The model on this Mac learns from 29 examples in [Prompt.swift](Sources/Prompt.swift).
 
@@ -92,7 +92,7 @@ A thousand typed sentences used about 1 unit of Letsur credit with Claude and 2 
 ## Development
 
 ```bash
-make test    # about 3,300 checks, also with Letsur cut off
+make test    # about 3,400 checks, also with Letsur cut off
 make bench   # how long Baro itself takes
 build/Baro.app/Contents/MacOS/Baro translate "내일 봬요!"
 ```

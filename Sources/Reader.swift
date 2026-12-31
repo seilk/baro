@@ -2,10 +2,10 @@
 ///
 /// A 27 x 27 table scores every pair of neighbouring keys. Its 729 weights are the characters of `weights`.
 enum Reader {
-    /// What a word touches. `ls -al`: English. `3n`: a sign.
+    /// What a word touches. `ls -al`: English. `3n`, `$n$`: a sign. `\rho`: the backslash of a command.
     struct Touch: OptionSet {
         let rawValue: Int
-        static let english = Touch(rawValue: 1), sign = Touch(rawValue: 2)
+        static let english = Touch(rawValue: 1), sign = Touch(rawValue: 2), command = Touch(rawValue: 4)
     }
 
     static func read(_ keys: [Key], hangul: [Hangul.Cell], isOpen: Bool, touching: Touch = []) -> [Hangul.Cell] {
@@ -13,7 +13,7 @@ enum Reader {
         if touching.contains(.sign), keys.count == 1, "zgbn".contains(keys[0].letter) { return latin(keys[...]) }
         if touching.contains(.english), !hangul.contains(where: \.isSyllable) { return latin(keys[...]) }  // torch.nn
 
-        let limit = touching.contains(.english) ? 20.0 : -30.0
+        let limit = touching.contains(.command) ? 40.0 : touching.contains(.english) ? 20 : -30
         let isLatin = isEnglish(keys[...], below: isOpen ? -55 : limit, isOpen: isOpen)  // -55: Korean must not flicker
         let isClean = !isLatin && strays(hangul, isOpen: isOpen) == 0
         if isOpen, isClean { return hangul }
@@ -36,7 +36,9 @@ enum Reader {
             let isAcronym = front.count > 1 && front.allSatisfy(\.isCapital)
             let isLetter = front.count == 1 && front[0].isLatinCapital  // A안, C언어
             let isCount = front.count == 1 && "nki".contains(front[0].letter) && "개번명차분시일년월배등주회빵잡".contains(word.first!)
-            let isEnding = isCount || (canFollowEnglish(word) && (word != "요" || isAcronym || isKnown))
+            let isVariable = front.count == 1 && "zgbn".contains(front[0].letter) && !isOpen  // n이 크면, z축
+                && (["값", "축"].contains(word.first) || ("이가은는을를의에와과로으도만까부보랑".contains(word.first!) && particles.contains(word)))
+            let isEnding = isCount || isVariable || (canFollowEnglish(word) && (word != "요" || isAcronym || isKnown))
             let isWord = !isEnding && !cells.contains(where: \.isRare)
                 && (isAcronym || (isLetter && value >= 20)
                     || (cells.count > 1 && ((isKnown && value >= 0) || (hasCapital(front) && name.count > 1 && value >= 60))))
@@ -45,7 +47,7 @@ enum Reader {
                 ? isListed(front) && (isEnding || (isWord && !risky.contains(letters(front))))
                     || (isEnding && touching.contains(.english) && isEnglish(front, below: limit))
                 : (isEnding || isWord) && isEnglish(front, below: limit)
-            guard fits || isCount else { continue }
+            guard fits || isCount || isVariable else { continue }
             let total = value + (isEnding ? 100 : 0) + (isKnown ? 200 : -score(front, isOpen: false))
                 + (isAcronym || isCount ? 300 : isLetter && isWord ? 100 : 0)
             if total > best { (best, split) = (total, (i, cells)) }
@@ -162,48 +164,52 @@ enum Reader {
 
     /// English words the letters alone get wrong. None of them reads as a Korean word...
     private static let english = words("""
-        aah abs abstract accepts acl adjusts admiral admob ado adult adults agent agnes ago ahh ai aid air ajax alan
-        alarm alexis alfred align alright also alt always amen americans amx ana ancient and android angel angela angels
-        angie angle angry ann answer ant anxiety anybody apache api app apt argh arms arxiv ask asked asks asp assign
-        asynctask attempts attn audio auth author authority auto avoid awk awkward aws aye bark batch beans behalf
-        benchmark bingo botframework branch breaks buddha bug build cakephp campaign cargo causal chair chairman chan
-        chang chaos chap charity charm chatgpt cheap check checkpoint checks cheek chen chffffff chicago chosen chris
-        christian chrome ci cia circle circus citizen citizens city ckeditor clan clang clark claude claudia clause clay
-        clean clerk cli client cmake cnt coach coal cock cocoa cocos codex commit confused copilot corn corps corpse
-        corpus cos cow cpp cpu crawl crush css csv cuda curl cursor curtis custody cut cvpr cycle daddy dark dataset
-        dcgan dcp defaults deploy depth design desk dial diana diane diary dick didn die diego diff dig dim dirt dirty
-        discord disk disturb ditch div dizzy django dll doc dock docker doctor doesn dog dogs down download downtown
-        dozen dplyr dpo dropdown drown drugs drum drums drupal dry dtensor dual due dug dutch duty dylan ee efforts ego
-        egypt eight element elena else elvis emacs email emma emnlp emoji empty endless ends enemy enforce enforced
-        england enjoy enjoyed ensemble entity entry enums env envy epochs equal erm error euros excel exp extjs eye
-        facebook fans fbi field fifth fifty fight figma file filesystems fireworks firm fish fit fix flag flame flash
-        flask flesh flew flu flush fmt focus fog foreign forgiven forgot fork form formal forms fort forth forty fox
-        framework frameworks fraud fsdp fuck fuel fur fyi gal gasp gcp gdb gee gemini germans ggml gguf giant gift gig
-        girl girlfriend girls git github gitk gitlab given glad glass glenn gmail goal gods goes gold golf goods gosh
-        gotcha gpt gpu grandma groans growls gruntjs gtk gut guts gym half hans hdmi heh himself homework html http
-        https hugo humans iccv iclr icml id ide idle indians inform instagram ios ip ipad iphone issue items jacobians
-        java jax jdbc jeans jerk jestjs jira js json jsp judgment jvm kafka kakao karl kernel kirk kpi kubernetes
-        landmarks latex laughs ldap leaks leo lgtm link linux llm log logdir lora loss mac mark markdown marks mask
-        means mechanisms merge mkdir mmm moans model moe mongo mustn mvvm mysql nah nccl ndk neo netbeans netflix
-        network neurips notion oauth ocr odb odbc offload okr openai openssl organs orleans orm os otto outlook overleaf
-        owns paper paperwork park pc pdf pdo plans playframework plsql politicians pork ppt pr problems proj prompt push
-        pw pyspark python pytorch qa quant quanto quark que queen query queue quid quote rag raj ransom rebuttal redis
-        review rhythm rich rick rid rifle rig right risk risks ritual roads rock rocks rodney roi romeo rory rosa rosie
-        rot row rpc rpn rspec rub rubygems rush russia russian russians rusty ruth rxjs ryan sbt scans scoffs scotland
-        sdk sdpa seems self server sglang shadow shake shame shane shape shark sharks sharp shawn she sheep shock shoe
-        short shot show shown sick sigh sighs sight sign signal signalr signals signs sir siren sirens sis sit six sixth
-        skew skip sky slack slams slap sleep sleeps slept smack smash smtp smudge snack snake snakes snap snapshot sneak
-        soap social society socks soda soft softly softmax solr sorrow sorry sort sorts span spark spawn speak speaks
-        special specific spend spent sperm spray sprint sql ssh ssl stark stl stt subsystems such suck sucks sudo sue
-        suffix survival survivor susan svn sword sworn sycl sydney symptoms systemctl systemd systems talks task tasks
-        tbd tcp teams teddy temp tensor tensorrt terms test their them theme themselves then theory they threw throw
-        thrown ticket tie tight tiktok timm tissue title tmp tmpfs today todd todo todos toe toes toggle token tokyo
-        topk torch torchao torchrl torn total towel town tpu tqdm tradeoff transform trl truck trucks truth tts turkey
-        turn turns turtle turtles tutorial tv twitter two udp ui url usb usual uwp ux val vba via vic victor victory
-        video videos vietnam virus visit visitor visual vital vllm vlm vmap vodka vpn vscode vue vuejs vuetify walk
-        walks waveforms web weeks whale whatsapp whatsoever wheel wheels when whew who whoa widow width wifi windows
-        winforms wish witch with witness word wordpress words workflow workloads workshop world worlds worm worn worry
-        worth wow wsdl wso wyatt xcode xlnet xml xpath xpu yaml york youtube zack zip zlib zoe zoom zsh
+        aah abs abstract accepts acl adjusts admiral admob ado adult adults agent agnes ago ahh ai aid air ajax
+        alan alarm alexis alfred align alright also alt always amen americans amx ana ancient and android angel
+        angela angels angie angle angry ann answer ant anxiety anybody apache api app apt argh arms arxiv ask
+        asked asks asp assign asynctask attempts attn audio auth author authority auto avoid awk awkward aws aye
+        bark batch beans behalf benchmark bingo botframework branch breaks buddha bug build cakephp campaign
+        cargo causal chair chairman chan chang chaos chap charity charm chatgpt cheap check checkpoint checks
+        cheek chen chffffff chicago chosen chris christian chrome ci cia circle circus citizen citizens city
+        ckeditor clan clang clark claude claudia clause clay clean clerk cli client cmake cnt coach coal cock
+        cocoa cocos codex commit confused copilot corn corps corpse corpus cos cow cpp cpu crawl crush css csv
+        cuda curl curlrc cursor curtis custody cut cvpr cycle daddy dark dataset dcgan dcp defaults deploy depth
+        design desk dial diana diane diary dick didn die diego diff dig dim dirt dirty discord disk disturb
+        ditch div dizzy django dll doc dock docker doctor doesn dog dogs dotenv down download downtown dozen
+        dplyr dpo dropdown drown drugs drum drums drupal dry dtensor dual due dug dutch duty dylan ee efforts
+        ego egypt eight element elena else elvis emacs email emma emnlp emoji empty endless ends enemy enforce
+        enforced england enjoy enjoyed ensemble entity entry enums env envy epochs equal erm error euros excel
+        exp extjs eye facebook fans fbi field fifth fifty fight figma file filesystems fireworks firm fish fit
+        fix flag flame flash flask flesh flew flu flush fmt focus fog foreign forgiven forgot fork form formal
+        forms fort forth forty fox framework frameworks fraud fsdp fuck fuel fur fyi gal gasp gcp gdb gee gemini
+        germans ggml gguf giant gift gig girl girlfriend girls git github gitk gitlab given glad glass glenn
+        gmail goal gods goes gold golf goods gosh gotcha gpt gpu grandma groans growls gruntjs gtk gut guts gym
+        half hans hdmi heh himself homework html http https hugo humans iccv iclr icml id ide idle indians
+        inform instagram ios ip ipad iphone issue items jacobians java jax jdbc jeans jerk jestjs jira js json
+        jsonl jsp judgment jvm kafka kakao karl kernel kirk kpi kubernetes landmarks latex laughs ldap leaks leo
+        lgtm link linux llm log logdir lora loss mac mark markdown marks mask means mechanisms merge mkdir mmm
+        moans model moe mongo mustn mvvm mysql nah nccl ndk neo netbeans netflix network neurips notion npmrc
+        nvm oauth ocr odb odbc offload okr openai openssl organs orleans orm os otto outlook overleaf owns paper
+        paperwork park pc pdf pdo plans playframework plsql politicians pork ppt pr problems proj prompt push pw
+        pyspark python pytorch qa quant quanto quark que queen query queue quid quote rag raj ransom rebuttal
+        redis review rhythm rich rick rid rifle rig right risk risks ritual roads rock rocks rodney roi romeo
+        rory rosa rosie rot row rpc rpn rspec rub rubygems rush russia russian russians rusty ruth rxjs ryan sbt
+        scans scoffs scotland scp sdk sdpa seems self server sftp sgd sglang shadow shake shame shane shape
+        shark sharks sharp shawn she sheep shock shoe short shot show shown sick sigh sighs sight sign signal
+        signalr signals signs sir siren sirens sis sit six sixth skew skip sky slack slams slap sleep sleeps
+        slept smack smash smtp smudge snack snake snakes snap snapshot sneak soap social society socks soda soft
+        softly softmax solr sorrow sorry sort sorts span spark spawn speak speaks special specific spend spent
+        sperm spray sprint sql ssh ssl stark stl stt subsystems such suck sucks sudo sue suffix survival
+        survivor susan svn sword sworn sycl sydney symptoms systemctl systemd systems talks task tasks tbd tcp
+        teams teddy temp tensor tensorrt terms test their them theme themselves then theory they threw throw
+        thrown ticket tie tight tiktok timm tissue title tmp tmpfs tmux today todd todo todos toe toes toggle
+        token tokyo topk torch torchao torchrl torn total towel town tpu tqdm tradeoff transform trl truck
+        trucks truth tts turkey turn turns turtle turtles tutorial tv twitter two udp ui url usb usual uwp ux
+        val vba via vic victor victory video videos vietnam vimrc virus visit visitor visual vital vllm vlm vmap
+        vodka vpn vscode vue vuejs vuetify walk walks waveforms web weeks whale whatsapp whatsoever wheel wheels
+        when whew who whoa widow width wifi windows winforms wish witch with witness word wordpress words
+        workflow workloads workshop world worlds worm worn worry worth wow wsdl wso wyatt xcode xlnet xml xpath
+        xpu yaml york youtube zack zip zlib zoe zoom zsh zshrc
         """)
 
     /// ...but these begin one: 헷갈려 is gpt + 갈려.

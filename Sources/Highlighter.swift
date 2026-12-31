@@ -144,7 +144,7 @@ final class Highlighter {
         return Panel.Place(first: line, last: last, isGuess: lines > 1 || text.utf16.count > 25)
     }
 
-    private static func showsCode(_ app: String?) -> Bool {
+    static func showsCode(_ app: String?) -> Bool {
         isOne(app, of: ["terminal", "iterm", "ghostty", "warp", "kitty", "alacritty", "vscode", "cursor", "zed", "xcode", "jetbrains", "sublime", "antigravity"])
     }
 
@@ -163,7 +163,7 @@ final class Highlighter {
     func show(_ text: String, at place: Panel.Place, isReplaceable: Bool, inCode: Bool = false) {
         let (passage, isCut) = Passage.cut(text)
         seen = text
-        guard passage != current?.text, !Passage.isCode(text), let language = Passage.target(of: passage, inCode: inCode) else { return }
+        guard passage != current?.text, let language = Passage.target(of: text, inCode: inCode) else { return }
         dismiss()
         Log.session.info("highlight: \(passage.count) characters to \(language.rawValue, privacy: .public), replaceable \(isReplaceable)")
         InputController.stopLooking()

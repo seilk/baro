@@ -14,16 +14,19 @@ enum Context {
         for end in 1...max(1, pieces.count) where end >= pieces.count || endsSentence(pieces[end]) {
             let sentence = start..<min(end, pieces.count)
             let isEnglish = isEnglish(pieces[sentence], alone[sentence]) && !(end >= pieces.count && after.contains(where: \.isHangul))
-            for index in sentence where index != open {
+            for index in sentence {
                 guard case .word(let word) = pieces[index], word.script == nil else { continue }
-                if isFace(pieces, at: index) || isAnswer(word, after: alone[sentence.lowerBound..<index].joined(), before: (alone + [after])[index + 1]) {
+                let isCommand = index > 0 && isCommand(alone[..<index])
+                if index == open {
+                    if isCommand { result[index] = String(word.keys.map(\.latin)) }
+                } else if isFace(pieces, at: index) || isAnswer(word, after: alone[sentence.lowerBound..<index].joined(), before: (alone + [after])[index + 1]) {
                     result[index] = String(word.hangul.map(\.text))
                 } else if isEnglish {
                     result[index] = String(word.keys.map(\.latin))
                 } else {
                     let before = Array(alone[max(0, index - 2)..<index].joined().reversed())
                     let after = Array((alone[(index + 1)...] + [after]).prefix(2).joined())
-                    let touching = touch(before, after)
+                    let touching = touch(before, after).union(isCommand ? [.english, .command] : [])
                     if !touching.isEmpty { result[index] = word.text(isOpen: false, touching: touching) }
                 }
             }
@@ -32,21 +35,40 @@ enum Context {
         return result
     }
 
+    /// The two pieces to the left of the word, read backwards, and the two to the right of it.
     private static func touch(_ before: [Character], _ after: [Character]) -> Reader.Touch {
         func isLatin(_ character: Character?) -> Bool { character.map { $0.isASCII && $0.isLetter } ?? false }
         func isDigit(_ character: Character?) -> Bool { character.map { $0.isASCII && $0.isNumber } ?? false }
+        func isSign(_ character: Character?, _ signs: String) -> Bool { character.map(signs.contains) ?? false }
 
         var touch: Reader.Touch = []
-        if isDigit(before.first) || isDigit(after.first) || before.first.map({ "(=^+*<>[_-/".contains($0) }) ?? false
-            || after.first.map({ "^+*=>])_-/".contains($0) }) ?? false {
+        if isDigit(before.first) || isDigit(after.first)
+            || isSign(before.first, "(=^+*<>[_-/$`{|\\") || isSign(after.first, "^+*=>])_-/$`}|([")
+            || before.first == " " && isSign(before.dropFirst().first, "=+*/<>&")  // a + b
+            || after.first == " " && isSign(after.dropFirst().first, "=+*/<>&")
+            || isLatin(before.last) && [",", " ,"].contains(String(before.dropLast()))  // x, y, z
+            || isLatin(after.last) && [",", ", "].contains(String(after.dropLast())) {
             touch.insert(.sign)
         }
         let flag = before.drop { "-./@".contains($0) }  // ls -al
         if isLatin(before.drop { "./_-@:=+#&\\".contains($0) }.first) || isLatin(after.drop { "./_-@:=+#&\\".contains($0) }.first)
-            || (flag.count < before.count && flag.first == " " && isLatin(flag.dropFirst().first)) {
+            || (flag.count < before.count && flag.first == " " && isLatin(flag.dropFirst().first))
+            || (after.count > 3 && after.starts(with: " -") && isLatin(after[2])) {  // rm -rf
             touch.insert(.english)
         }
         return touch
+    }
+
+    /// \rho, \hat\rho and \n, but not C:\Users\문서.
+    private static func isCommand(_ before: ArraySlice<String>) -> Bool {
+        guard before.last?.last == "\\" else { return false }
+        var rest = before.joined()[...]
+        while rest.popLast() == "\\" {
+            let word = rest.reversed().prefix(while: \.isLetter)
+            if word.count < 2 { return rest.last.map { !":\\".contains($0) } ?? true }
+            rest.removeLast(word.count)
+        }
+        return false
     }
 
     /// Two English words, and not one that is surely Korean: "I want to go" must not become "I want 새 해".

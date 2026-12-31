@@ -36,6 +36,7 @@ final class InputController: IMKInputController {
     private var composer = Composer()
     private var waiting: Composer?  // Return was pressed before the English was ready
     private var replacing: NSRange?  // plain text that the next underlined text takes the place of
+    private var isFence = false  // two backticks were typed
 
     // MARK: - Session
 
@@ -162,11 +163,19 @@ final class InputController: IMKInputController {
             Self.kept?.expect(event)
             return false
         }
-        let letter = Character(characters.lowercased())
+        let letter = Character(characters.lowercased()), isThird = isFence && characters == "`"
+        isFence = false
         if ("a"..."z").contains(letter) {
             composer.press(Key(letter: letter, shift: event.modifierFlags.contains(.shift), capsLock: event.modifierFlags.contains(.capsLock)))
-        } else if !composer.isEmpty || waiting != nil || Settings[.typing] && Self.opensSentence(characters) {
+        } else if characters == " ", waiting == nil, !composer.isEmpty, composer.text.allSatisfy(Self.markup.contains) {
+            return leave(with: event, from: client)  // * and a space begin a list
+        } else if !composer.isEmpty || waiting != nil || Settings[.typing] && Self.opensSentence(characters, in: client.bundleIdentifier()) && !isThird {
             composer.add(characters)
+            if waiting == nil, composer.text == "``" {  // ``` begins a block of code, if the app gets to see the last of them
+                isFence = true
+                keepKorean(in: client)
+                return true
+            }
         } else {
             return false
         }
@@ -193,10 +202,13 @@ final class InputController: IMKInputController {
         return characters
     }
 
-    /// 3시에 만나요: a digit or an opening quote belongs to the sentence that follows it.
-    private static func opensSentence(_ characters: String) -> Bool {
-        characters.allSatisfy { "0123456789\"'([".contains($0) }
+    /// 3시에 만나요, $n$이 크면, `main`에 올려: a digit, an opening quote or markup belongs to the sentence that follows it.
+    /// But in a terminal, $ may open a menu.
+    private static func opensSentence(_ characters: String, in app: String?) -> Bool {
+        characters.allSatisfy { ("0123456789\"'([" + markup).contains($0) } && (characters != "$" || !Highlighter.showsCode(app))
     }
+
+    private static let markup = "$\\`*~"
 
     // MARK: - Buttons on the panel
 

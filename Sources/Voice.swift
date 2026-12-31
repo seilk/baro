@@ -28,6 +28,7 @@ enum Voice {
         for (fancy, plain) in [("’", "'"), ("‘", "'"), ("“", "\""), ("”", "\""), (" — ", ", "), ("—", ", ")] where !korean.contains(fancy) {
             text = text.replacingOccurrences(of: fancy, with: plain)
         }
+        if text.last?.isJamo == true { text = Shorthand.spellOut(text) }  // Gemini sometimes leaves a ㅠㅠ as it is
         return LocalTranslator.matchEnd(of: text, to: korean)
     }
 
@@ -134,7 +135,7 @@ enum Voice {
 
     private static let terms = """
         After a passage, if it leans on jargon that a graduate student from a neighbouring field would stumble over, add a \
-        line with only --- and then one line for each such term, two at most, in the form term: explanation. The \
+        line with only §§§ and then one line for each such term, two at most, in the form term: explanation. The \
         explanation is one short, plain Korean phrase that says what it is or does. Skip everyday terms (GPU, batch, \
         attention, benchmark, fine-tuning), and skip all of this for messages and for passages that are clear without it.
         """

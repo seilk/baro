@@ -30,6 +30,16 @@ func readingTests() {
     expect(typed("Is it r?").finishedText, "Is it r?")
     expect(typed("R?").finishedText, "R?")
 
+    // LaTeX, escapes, variables and paths
+    for (keys, text) in [
+        (#"$\rho$fmf zldnrh $n$dms wnfdu"#, #"$\rho$를 키우고 $n$은 줄여"#), (#"$a + b = c$dlek"#, #"$a + b = c$이다"#), (#"\hat\rhosms qlxka"#, #"\hat\rho는 비탐"#),
+        (#"\ndmfh wnfdmf qkRnj"#, #"\n으로 줄을 바꿔"#), ("ndl zmaus smfu", "n이 크면 느려"), ("x, y, z whkvy", "x, y, z 좌표"), ("b = 3 dlek", "b = 3 이다"),
+        ("~/.zshrcdp cnrk", "~/.zshrc에 추가"), ("rm -rf whtla", "rm -rf 조심"), (#"C:\tkdydwk"#, #"C:\사용자"#), (#"C:\Users\anstj"#, #"C:\Users\문서"#),
+        ("sp b", "네 ㅠ"), ("wlsWk z", "진짜 ㅋ"),
+    ] { expect(typed(keys).finishedText, text, keys) }
+    expect(typed(#"$\rho"#).text, #"$\rho"#)
+    expect(typed(#"C:\tkdydwk"#).text, #"C:\사용자"#)
+
     // Finishing a word never changes the word still being typed
     for word in ["go", "do", "gks", "PR", "dkssud"] {
         expect(typed("I want to " + word).text.hasSuffix(typed(word).text), true, word)

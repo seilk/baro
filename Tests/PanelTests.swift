@@ -53,7 +53,7 @@ func panelTests() {
 
     // Dragging selects whole words, in both directions, and what is selected is copied at once
     for isBackwards in [false, true] {
-        open(korean + "\n---\n" + terms)
+        open(korean + "\n§§§\n" + terms)
         let (a, b) = (spot("드래프트", 2), spot("학습돼서", 1))
         drag(isBackwards ? b : a, isBackwards ? a : b)
         expect(text.selection, "드래프트 모델이 같은 코퍼스로 학습돼서")
@@ -67,7 +67,7 @@ func panelTests() {
     expect(clipboard, "그래서 speculative decoding은 가장 필요할 때 도움이 덜 된다.")
 
     // Two clicks take a word, three a sentence, and dragging on from there takes more sentences
-    open(korean + "\n---\n" + terms)
+    open(korean + "\n§§§\n" + terms)
     click(spot("decoding은", 3), 2)
     expect(clipboard, "decoding은")
     click(spot("decoding은", 3), 3)
@@ -93,7 +93,7 @@ func panelTests() {
     // The button takes the whole translation without the notes below it, or what is selected
     open(korean, isDone: false)
     expect(button.isHidden, true, "not before it is finished")
-    open(korean + "\n---\n" + terms)
+    open(korean + "\n§§§\n" + terms)
     press()
     expect(clipboard, korean)
     drag(spot("타깃"), spot("모델이 자신", 1))
@@ -131,7 +131,7 @@ func panelTests() {
         s.translator.reply(.preview(String(korean.prefix(end))))
         expect(window.place, opened)
     }
-    s.translator.reply(.done(korean + "\n---\n" + terms))
+    s.translator.reply(.done(korean + "\n§§§\n" + terms))
     expect([window.place.minX, window.place.maxY, window.place.width], [opened.minX, opened.maxY, opened.width])
 
     // Unless the user has dragged it somewhere else
@@ -142,7 +142,7 @@ func panelTests() {
     // A long translation scrolls, to the very end. Dragging past the edge selects on from there.
     let scroll = window.contentView!.first(NSScrollView.self)!
     var visible: NSRect { scroll.documentVisibleRect }
-    open((1...60).map { "\($0)번째 문장은 창에 다 들어가지 않을 만큼 길게 쓴다." }.joined(separator: " ") + "\n---\n" + terms)
+    open((1...60).map { "\($0)번째 문장은 창에 다 들어가지 않을 만큼 길게 쓴다." }.joined(separator: " ") + "\n§§§\n" + terms)
     expect(NSScreen.screens[0].frame.contains(window.place), true)
     expect(text.frame.height > visible.height + 100, true)
     expect(visible.minY, 0)
